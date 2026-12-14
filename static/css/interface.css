@@ -786,8 +786,52 @@ input:-webkit-autofill {
   margin: 0;
 }
 
-.messages-list:has(.message-item, .rejected-delivery)>.messages-empty {
+/* Hide the empty state only when the visible conversation has content. */
+.messages-list:has(.message-thread:not(.is-hidden) .message-item, .rejected-delivery)>.messages-empty {
   display: none;
+}
+
+/* One separate message area per contact. */
+.message-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.conversation-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.conversation-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conversation-tab--active {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+.conversation-badge {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #FFFFFF;
+  font-size: 10px;
+  text-align: center;
 }
 
 .rejected-delivery {

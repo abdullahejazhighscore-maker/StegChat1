@@ -10,6 +10,7 @@ import {
 import { parseWav, capacityBits, audioUsage, extractAudio } from "./audio_stego.js";
 import { getIdentity, saveIdentity, getContact, saveContact, hasSeenSignature, markSignatureSeen } from "./keystore.js";
 import { createPhonebook } from "./phonebook.js";
+import { createConversations } from "./conversations.js";
 // SCAN HOOK: WAV sanitizer, carrier/text scanners, and warning helpers.
 import {
   scanPng, scanWav, scanText, sanitizeWav, lsbAdvisory,
@@ -360,6 +361,10 @@ clearMessageButton.addEventListener("click", () => {
 
 // Chat & Socket.IO integration
 const selectedRecipient = () => recipientInput.value.trim().toLowerCase();
+// Each contact gets a separate message area; only the selected contact's thread is visible.
+const conversations = createConversations({
+  list: element("messages-list"), recipientInput, selectedRecipient,
+});
 const socket = io({ transports: ["websocket"], autoConnect: false });
 const changedContacts = new Map();
 let localIdentity = null;
@@ -496,7 +501,7 @@ function showRejectedDelivery(id, failure) {
   rejectedDeliveries.set(id, notice);
 }
 
-function appendMessage(sender, text, isSelf = false, kind = "audio_stego", audioBlob = null, scanWarnings = []) {
+function appendMessage(peer, sender, text, isSelf = false, kind = "audio_stego", audioBlob = null, scanWarnings = []) {
   const item = document.createElement("div");
   item.className = `message-item message-item--${isSelf ? "outgoing" : "incoming"}`;
   item.dataset.kind = kind;
@@ -542,9 +547,8 @@ function appendMessage(sender, text, isSelf = false, kind = "audio_stego", audio
     item.appendChild(mediaContainer);
   }
 
-  const messages = element("messages-list");
-  messages.appendChild(item);
-  messages.scrollTop = messages.scrollHeight;
+  // Route the message into the conversation with `peer` (the other person).
+  conversations.add(peer, item, { incoming: !isSelf });
 }
 
 function identityKeyPairs(identity) {
@@ -774,7 +778,7 @@ async function handleIncoming(payload) {
 
   // SCAN HOOK: scan decrypted text before display.
   const textScan = scanText(text, { stegoCarriersExpected: false });
-  appendMessage(env.sender, text, false, env.kind, audioBlob, textScan.codes);
+  appendMessage(env.sender, env.sender, text, false, env.kind, audioBlob, textScan.codes);
   await markSignatureSeen(hash);
   rejectedDeliveries.get(payload.id)?.remove();
   rejectedDeliveries.delete(payload.id);
@@ -872,7 +876,7 @@ element("audio-chat-form").addEventListener("submit", async (event) => {
 
     if (ack?.ok) {
       setStatus("Encrypted audio message delivered to server queue.", "success");
-      appendMessage("You", text, true, "audio_stego", wavBlob, textScanCodes);
+      appendMessage(recipient, "You", text, true, "audio_stego", wavBlob, textScanCodes);
       messageInput.value = "";
       messageCounter.textContent = "0 / 2,000";
       removeAudio();

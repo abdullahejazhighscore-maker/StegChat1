@@ -11,6 +11,7 @@ import {
 import { loadImage, usage } from "./stego.js";
 import { getIdentity, saveIdentity, getContact, saveContact, hasSeenSignature, markSignatureSeen } from "./keystore.js";
 import { createPhonebook } from "./phonebook.js";
+import { createConversations } from "./conversations.js";
 // TEXT-STEGO HOOK: optional composer and post-decryption extraction.
 import { createTextStegoComposer } from "./text_stego_chat.js";
 import { extractText, assertEnvelopeSize } from "./text_stego.js";
@@ -164,6 +165,10 @@ messageInput.addEventListener("input", () => {
   if (!textStego) syncComposerScan({ resetText: true });
 });
 const selectedRecipient = () => recipientInput.value.trim().toLowerCase();
+// Each contact gets a separate message area; only the selected contact's thread is visible.
+const conversations = createConversations({
+  list: element("messages-list"), recipientInput, selectedRecipient,
+});
 // SECURITY: stay offline until private identity initialization has completed.
 const socket = io({ transports: ["websocket"], autoConnect: false });
 const changedContacts = new Map();
@@ -318,7 +323,7 @@ function hideAlert() {
   element("security-alert").classList.add("is-hidden");
   element("alert-actions").replaceChildren();
 }
-function appendMessage(sender, text, isSelf = false, kind = "text", hiddenSecret = null, audioBlob = null, scanWarnings = [], attachment = null) {
+function appendMessage(peer, sender, text, isSelf = false, kind = "text", hiddenSecret = null, audioBlob = null, scanWarnings = [], attachment = null) {
   const item = document.createElement("div");
   item.className = `message-item message-item--${isSelf ? "outgoing" : "incoming"}`;
   item.dataset.kind = kind;
@@ -401,9 +406,8 @@ function appendMessage(sender, text, isSelf = false, kind = "text", hiddenSecret
     mediaContainer.append(audioEl, downloadLink);
     item.appendChild(mediaContainer);
   }
-  const messages = element("messages-list");
-  messages.appendChild(item);
-  messages.scrollTop = messages.scrollHeight;
+  // Route the message into the conversation with `peer` (the other person).
+  conversations.add(peer, item, { incoming: !isSelf });
 }
 function identityKeyPairs(identity) {
   return {
@@ -691,7 +695,7 @@ async function handleIncoming(payload) {
     ? scanText(hidden.secret, { stegoCarriersExpected: false })
     : { codes: [] };
   const textWarnings = mergeScanCodes(outerScan.codes, secretScan.codes);
-  appendMessage(env.sender, hidden?.cover ?? text, false, env.kind, hidden?.secret ?? null, audioBlob, textWarnings, attachment);
+  appendMessage(env.sender, env.sender, hidden?.cover ?? text, false, env.kind, hidden?.secret ?? null, audioBlob, textWarnings, attachment);
   await markSignatureSeen(hash);
   rejectedDeliveries.get(payload.id)?.remove();
   rejectedDeliveries.delete(payload.id);
@@ -792,7 +796,7 @@ element("chat-form").addEventListener("submit", async (event) => {
       return;
     }
     const sentWarnings = scanText(text, { stegoCarriersExpected: false }).codes;
-    appendMessage(currentUsername, text, true, envelope.kind, null, null, sentWarnings);
+    appendMessage(recipient, currentUsername, text, true, envelope.kind, null, null, sentWarnings);
     if (cover && selectedCover === cover) removeCover();
     setStatus("Message sent", "success");
     if (messageInput.value === text) messageInput.value = "";
@@ -855,7 +859,7 @@ async function sendAttachment(staged) {
       setStatus(`${label} not sent: ${reasons.has(ack?.error) ? ack.error : "server rejected the envelope"}`, "error");
       return false;
     }
-    appendMessage(currentUsername, "", true, kind, null, null, [], {
+    appendMessage(recipient, currentUsername, "", true, kind, null, null, [], {
       blob: new Blob([staged.bytes], { type: staged.mime }),
       mime: staged.mime,
       ts: envelope.ts,
