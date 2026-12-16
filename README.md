@@ -1,6 +1,6 @@
 # Secure E2EE Messenger
 
-A client-server web messaging app for an information-security course project. Implemented through Step 10, plus Step 11 Parts A and D: security regression tests and stego analysis. Includes encrypted text and PNG stego chat, temporary delivery queues, web security hardening, and an opt-in standalone steganography lab.
+A client-server end-to-end encrypted web messaging app for an information-security project, implemented through Steps 1–15. Supports encrypted text chat, Image (PNG), Audio (16-bit PCM WAV), and Text (zero-width) steganography, encrypted image/audio chat attachments, a WhatsApp-style two-pane per-contact `/chat` interface, interactive stego carrier previews with **Extract & Reveal Message**, on-demand safety-number popovers, and a 5-minute post-view encrypted local IndexedDB cache (wiped on logout; attachments kept memory-only).
 
 ## Run the App
 
@@ -76,23 +76,42 @@ is complete.
   Once signed in, use the collapsible sidebar to switch between **Chat** and
   **Stego**. The sidebar remembers only its layout preference. On small screens
   it starts collapsed; Escape closes the expanded drawer.
-- **Send with stego** opens the transport selector. **Image** opens the darker
-  PNG composer; **Text** opens the zero-width cover/secret composer, and
-  **Audio** opens a clearly marked, disabled preview.
-  A valid PNG is required to send from the image composer. Normal Chat continues
-  to send encrypted text. The image composer also displays incoming messages
-  using the existing verification, decryption and acknowledgment behavior.
-- Use **Phonebook** in Chat or the image composer to send a request by exact
-  username. The recipient must choose **Accept**; then both users become
-  approved contacts. Pending requests do not permit messaging. You can decline
-  incoming requests, cancel outgoing requests, or remove approved contacts.
-  Removal blocks further sends and queued delivery in both directions, including
-  attempts that bypass the browser UI. Fingerprint verification still applies.
+- **Send with stego** opens the transport selector with all three steganography
+  transports active: **Image** (opaque PNG RGB LSBs), **Audio** (16-bit PCM WAV
+  LSBs, with upload or microphone recording and signed-envelope Local Extract),
+  and **Text** (zero-width cover/secret framing). Normal **Chat** (`/chat`) uses a
+  two-pane per-contact split interface for encrypted text, image/audio
+  attachments, and interactive stego message bubbles (showing the cover carrier +
+  download button and hiding the extracted secret behind **Extract & Reveal
+  Message**).
+- Use **Phonebook** (inside the **Add / Requests** drawer in `/chat`, or the
+  phonebook panel on stego pages) to send a request by exact username. The
+  recipient must choose **Accept**; then both users become approved contacts.
+  Pending requests do not permit messaging. You can decline incoming requests,
+  cancel outgoing requests, or remove approved contacts. Removal blocks further
+  sends and queued delivery in both directions, including attempts that bypass
+  the browser UI. Fingerprint verification still applies.
 - Open a normal and a private browser session, register different usernames,
   send and accept a contact request, then choose the approved contact to chat.
   Once a recipient has published keys, messages can be sent while they are
   offline; ciphertext waits until their browser reconnects.
-- Compare the displayed fingerprints through a separate trusted channel. A changed contact key blocks messages until **Trust new key** is clicked. Ask the sender to resend a message rejected while a replacement key was untrusted.
+- Click the **Identity key · Verified** or **End-to-end encrypted · Verify key**
+  status pills to open the on-demand **Verify safety number** popover and compare
+  fingerprints through a separate trusted channel. A changed contact key or
+  missing local identity automatically surfaces the prominent `#security-alert`
+  banner and blocks messaging until **Trust new key** or **Reset keys** is
+  clicked. Ask the sender to resend a message rejected while a replacement key
+  was untrusted.
+- **Disappearing local cache:** the server remains 100% zero-history (`PendingMessage`
+  rows are deleted upon recipient `ack_message`). To survive page refreshes and
+  switching between `/chat` and `/stego/*`, verified text and stego messages are
+  cached locally in IndexedDB (`e2ee-chat` v3) encrypted under a non-extractable
+  per-account AES-256-GCM key with a fixed **5-minute post-view timer**
+  (starting on send for outgoing messages, on view for visible normal messages,
+  and on first reveal for stego messages). Expired entries are purged
+  automatically, **Clear chat** clears the active thread, logging out wipes the
+  entire cache and key, and `attach_image`/`attach_audio` remain strictly
+  memory-only.
 - Private keys remain nonextractable in this browser's IndexedDB. If browser data is lost, resetting keys allows new messages; it cannot recover messages encrypted to lost keys.
 - Offline deliveries encrypted before a recipient key reset still need the old
   private key. Ask the sender to send the message again using the current

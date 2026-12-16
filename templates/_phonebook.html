@@ -1,3 +1,25 @@
+{% if split_chat %}
+<div class="contacts-pane-header">
+  <h2 class="contacts-pane-title">Contacts</h2>
+  <button type="button" id="phonebook-drawer-toggle" class="btn btn--ghost btn--small phonebook-drawer-toggle" aria-expanded="false" aria-controls="phonebook-drawer">
+    <span>Add / Requests</span>
+    <span id="phonebook-pending-badge" class="conversation-badge is-hidden">0</span>
+  </button>
+</div>
+<div id="phonebook-drawer" class="phonebook-drawer is-hidden" hidden>
+  <p class="field-hint">Send a request by username. Messaging unlocks after they accept.</p>
+  <form id="phonebook-form" method="post" class="phonebook-form">
+    <label class="visually-hidden" for="phonebook-username">Username to add</label>
+    <input id="phonebook-username" type="text" placeholder="Their exact username" autocomplete="off" spellcheck="false" maxlength="32" required>
+    <button id="phonebook-request-button" class="btn btn--ghost btn--small" type="submit">Send request</button>
+    <button id="phonebook-refresh" class="btn btn--ghost btn--small" type="button">Refresh</button>
+  </form>
+  <p id="phonebook-status" class="field-hint" role="status" aria-live="polite"></p>
+  <ul id="phonebook-requests-list" class="phonebook-list phonebook-requests-list" aria-label="Pending contact requests"></ul>
+</div>
+<ul id="phonebook-list" class="phonebook-list contacts-scroll-list" aria-label="Approved contacts"><li class="phonebook-empty">Loading your contacts&hellip;</li></ul>
+<datalist id="phonebook-options"></datalist>
+{% else %}
 <details class="phonebook" id="phonebook" open>
   <summary>Phonebook <span>Connect with people you know</span></summary>
   <p class="field-hint">Send a request by username. You can send and receive messages only after they accept.</p>
@@ -11,3 +33,4 @@
   <ul id="phonebook-list" class="phonebook-list" aria-label="Contacts and requests"><li class="phonebook-empty">Loading your phonebook…</li></ul>
   <datalist id="phonebook-options"></datalist>
 </details>
+{% endif %}

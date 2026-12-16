@@ -6,10 +6,14 @@ import {
 } from "./crypto.js";
 // ATTACH HOOK: image & audio attachment sender/receiver pipelines and DOM helpers.
 import {
-  createAttachmentComposer, validateReceivedAttachment, createAttachmentMediaElement,
+  createAttachmentComposer, validateReceivedAttachment, createAttachmentMediaElement, trackObjectUrl, revokeTrackedUrl,
 } from "./attachments.js";
 import { loadImage, usage } from "./stego.js";
-import { getIdentity, saveIdentity, getContact, saveContact, hasSeenSignature, markSignatureSeen } from "./keystore.js";
+import {
+  getIdentity, saveIdentity, getContact, saveContact, hasSeenSignature, markSignatureSeen,
+  POST_VIEW_TTL_MS, saveCachedMessage, markCachedMessageViewed, loadCachedMessages,
+  purgeExpiredCachedMessages, clearCachedThread, deleteCachedMessage,
+} from "./keystore.js";
 import { createPhonebook } from "./phonebook.js";
 import { createConversations } from "./conversations.js";
 // TEXT-STEGO HOOK: optional composer and post-decryption extraction.
@@ -164,15 +168,130 @@ messageInput.addEventListener("input", () => {
   // SCAN HOOK: scan ordinary and PNG-stego message text on edit.
   if (!textStego) syncComposerScan({ resetText: true });
 });
-const selectedRecipient = () => recipientInput.value.trim().toLowerCase();
+const isSplitChat = chatPanel.dataset.splitChat === "true";
+const messagesList = element("messages-list");
+const splitChatShell = element("split-chat-shell");
+const clearChatBtn = element("clear-chat-btn");
+const mobileBackBtn = element("mobile-back-contacts");
+const selectedRecipient = () => (isSplitChat ? activePeer : recipientInput.value.trim().toLowerCase());
 // Each contact gets a separate message area; only the selected contact's thread is visible.
-const conversations = createConversations({
-  list: element("messages-list"), recipientInput, selectedRecipient,
-});
+const conversations = !isSplitChat ? createConversations({
+  list: messagesList, recipientInput, selectedRecipient,
+}) : null;
 // SECURITY: stay offline until private identity initialization has completed.
 const socket = io({ transports: ["websocket"], autoConnect: false });
 const changedContacts = new Map();
+const threads = new Map();
+const liveMessages = [];
+const unreadCounts = new Map();
+const rejectedByPeer = new Map();
+let activePeer = "";
+let cacheRestored = false;
 let localIdentity = null;
+
+function bytesToB64(bytes) {
+  if (!(bytes instanceof Uint8Array)) return "";
+  let binary = "";
+  const chunkSize = 32768;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function formatCountdown(expiresAt, isStego) {
+  if (expiresAt === null || expiresAt === undefined) {
+    return isStego ? "Timer starts on reveal" : "Unviewed";
+  }
+  const rem = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+  if (rem >= 60) {
+    const mins = Math.floor(rem / 60);
+    const secs = String(rem % 60).padStart(2, "0");
+    return `Disappears in ${mins}m ${secs}s`;
+  }
+  return `Disappears in ${rem}s`;
+}
+
+function stampRecordViewed(record) {
+  if (!record || record.viewedAt !== null) return;
+  const now = Date.now();
+  record.viewedAt = now;
+  record.expiresAt = now + POST_VIEW_TTL_MS;
+  if (record.timerEl) {
+    record.timerEl.textContent = formatCountdown(record.expiresAt, record.isStego);
+  }
+  if (record.recordKey) {
+    void markCachedMessageViewed(currentUsername, record.recordKey, now, record.expiresAt).catch(() => {});
+  }
+}
+
+function markActiveThreadViewed() {
+  if (!isSplitChat || !activePeer || document.visibilityState !== "visible") return;
+  for (const record of threads.get(activePeer) || []) {
+    if (!record.isSelf && !record.isStego && record.viewedAt === null) {
+      stampRecordViewed(record);
+    }
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") markActiveThreadViewed();
+});
+
+async function cacheMessageRecord({
+  peer, sender, text, isSelf, kind, hiddenSecret, scanWarnings, secretScanWarnings,
+  carrierBytes, ts, viewedAt, expiresAt,
+}) {
+  if (kind === "attach_image" || kind === "attach_audio") return null;
+  try {
+    const saved = await saveCachedMessage(currentUsername, peer, {
+      sender,
+      text,
+      isSelf,
+      kind,
+      hiddenSecret,
+      scanWarnings,
+      secretScanWarnings,
+      ts,
+      carrierB64: carrierBytes ? bytesToB64(carrierBytes) : null,
+    }, {
+      createdAt: ts || Date.now(),
+      viewedAt,
+      expiresAt,
+    });
+    return saved?.recordKey || null;
+  } catch {
+    return null;
+  }
+}
+
+function sweepExpiredMessages() {
+  const now = Date.now();
+  let activeChanged = false;
+  for (let i = liveMessages.length - 1; i >= 0; i--) {
+    const record = liveMessages[i];
+    if (record.expiresAt !== null && record.expiresAt <= now) {
+      for (const revoke of record.revokers) revoke();
+      record.element.remove();
+      liveMessages.splice(i, 1);
+      if (isSplitChat && record.peerKey) {
+        const list = threads.get(record.peerKey);
+        if (list) {
+          const idx = list.indexOf(record);
+          if (idx !== -1) list.splice(idx, 1);
+        }
+        if (record.peerKey === activePeer) activeChanged = true;
+      }
+    } else if (record.timerEl) {
+      record.timerEl.textContent = formatCountdown(record.expiresAt, record.isStego);
+    }
+  }
+  if (activeChanged) renderActiveThread();
+  if (localIdentity) {
+    void purgeExpiredCachedMessages(currentUsername).catch(() => {});
+  }
+}
+setInterval(sweepExpiredMessages, 5000);
 let currentRecipientKeyData = null;
 let contactRequest = 0;
 let checkingContact = false;
@@ -181,17 +300,193 @@ let settingUpIdentity = false;
 let recipientTimer;
 let incomingQueue = Promise.resolve();
 const rejectedDeliveries = new Map();
-const phonebook = createPhonebook({ socket, onChange: () => {
-  clearTimeout(recipientTimer);
-  if (!phonebook.isAccepted(selectedRecipient())) {
-    ++contactRequest;
-    currentRecipientKeyData = null;
-    element("contact-security-bar").classList.add("is-hidden");
-  } else if (localIdentity) {
-    recipientTimer = setTimeout(() => checkContactKeys(selectedRecipient()), 300);
+
+function createEmptyStateNode() {
+  const empty = document.createElement("div");
+  empty.className = "messages-empty";
+  const title = document.createElement("h2");
+  title.textContent = activePeer ? `No messages with ${activePeer} yet.` : "Select a contact to start chatting.";
+  const detail = document.createElement("p");
+  detail.textContent = activePeer
+    ? "Send a message or attachment below. Everything is end-to-end encrypted."
+    : "Choose an approved contact on the left, or open Add / Requests to connect.";
+  empty.append(title, detail);
+  return empty;
+}
+
+function syncPeerBadge(peer) {
+  if (!isSplitChat || !peer || peer === "_general") return;
+  phonebook.setBadge(peer, {
+    unread: unreadCounts.get(peer) || 0,
+    rejected: rejectedByPeer.get(peer)?.size || 0,
+  });
+}
+
+function renderActiveThread() {
+  if (!isSplitChat || !messagesList) return;
+  const nodes = [];
+  if (activePeer) {
+    for (const record of threads.get(activePeer) || []) nodes.push(record.element);
+    for (const notice of rejectedByPeer.get(activePeer)?.values() || []) nodes.push(notice);
   }
+  for (const notice of rejectedByPeer.get("_general")?.values() || []) nodes.push(notice);
+
+  if (nodes.length === 0) {
+    messagesList.replaceChildren(createEmptyStateNode());
+  } else {
+    messagesList.replaceChildren(...nodes);
+    messagesList.scrollTop = messagesList.scrollHeight;
+  }
+  if (clearChatBtn) {
+    clearChatBtn.disabled = !activePeer || !(threads.get(activePeer)?.length);
+  }
+}
+
+function selectPeer(peer) {
+  const normalized = (peer || "").trim().toLowerCase();
+  activePeer = normalized;
+  recipientInput.value = normalized;
+  if (normalized) unreadCounts.set(normalized, 0);
+  phonebook.setActive(normalized);
+  syncPeerBadge(normalized);
+
+  const peerTitle = element("active-peer-name");
+  if (peerTitle) peerTitle.textContent = normalized || "Select a contact";
+  if (splitChatShell) splitChatShell.dataset.mobileView = normalized ? "chat" : "contacts";
+
+  clearTimeout(recipientTimer);
+  ++contactRequest;
+  checkingContact = false;
+  currentRecipientKeyData = null;
+  element("contact-security-bar").classList.add("is-hidden");
+  safetyPopovers.closeContactPopover();
+  renderActiveThread();
+  markActiveThreadViewed();
   updateSendButton();
-} });
+
+  if (normalized && localIdentity && phonebook.isAccepted(normalized)) {
+    void checkContactKeys(normalized);
+  }
+}
+
+if (isSplitChat && clearChatBtn) {
+  clearChatBtn.addEventListener("click", () => {
+    if (!activePeer) return;
+    const records = threads.get(activePeer) || [];
+    for (const record of records) {
+      for (const revoke of record.revokers) revoke();
+      const liveIdx = liveMessages.indexOf(record);
+      if (liveIdx !== -1) liveMessages.splice(liveIdx, 1);
+    }
+    threads.delete(activePeer);
+    void clearCachedThread(currentUsername, activePeer).catch(() => {});
+    renderActiveThread();
+    setStatus(`Cleared local chat view with ${activePeer}.`);
+  });
+}
+
+if (isSplitChat && mobileBackBtn && splitChatShell) {
+  mobileBackBtn.addEventListener("click", () => {
+    splitChatShell.dataset.mobileView = "contacts";
+  });
+}
+
+const phonebook = createPhonebook({
+  socket,
+  onSelectContact: isSplitChat ? selectPeer : null,
+  onChange: () => {
+    clearTimeout(recipientTimer);
+    if (!phonebook.isAccepted(selectedRecipient())) {
+      ++contactRequest;
+      currentRecipientKeyData = null;
+      element("contact-security-bar").classList.add("is-hidden");
+      safetyPopovers.closeContactPopover();
+      if (isSplitChat && activePeer) {
+        setStatus(`${activePeer} is no longer an approved contact. Messaging is disabled.`, "error");
+      }
+    } else if (localIdentity) {
+      recipientTimer = setTimeout(() => checkContactKeys(selectedRecipient()), 300);
+    }
+    updateSendButton();
+  },
+});
+
+function initSafetyPopovers() {
+  const pairs = [
+    ["my-fingerprint-box", "my-key-pill", "my-key-popover"],
+    ["contact-security-bar", "contact-key-pill", "contact-key-popover"],
+  ].map(([wrapId, btnId, popId]) => ({
+    wrap: element(wrapId),
+    button: element(btnId),
+    popover: element(popId),
+  })).filter((p) => p.wrap && p.button && p.popover);
+
+  const setOpen = (pair, open) => {
+    pair.popover.hidden = !open;
+    pair.popover.classList.toggle("is-hidden", !open);
+    pair.button.setAttribute("aria-expanded", String(open));
+  };
+
+  for (const pair of pairs) {
+    pair.button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const willOpen = pair.popover.hidden;
+      for (const other of pairs) {
+        if (other !== pair) setOpen(other, false);
+      }
+      setOpen(pair, willOpen);
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    for (const pair of pairs) {
+      if (!pair.popover.hidden && !pair.wrap.contains(event.target)) {
+        setOpen(pair, false);
+      }
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    for (const pair of pairs) {
+      if (!pair.popover.hidden) setOpen(pair, false);
+    }
+  });
+
+  const wireCopy = (btnId, sourceId) => {
+    const btn = element(btnId);
+    const source = element(sourceId);
+    if (!btn || !source) return;
+    let resetTimer = null;
+    btn.addEventListener("click", async () => {
+      const value = source.textContent.trim();
+      if (!value || value === "Loading..." || value === "KEYS MISSING") {
+        setStatus("Safety number is not available yet.", "error");
+        return;
+      }
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+        await navigator.clipboard.writeText(value);
+        btn.textContent = "Copied";
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+        setStatus("Safety number copied.", "success");
+      } catch {
+        setStatus("Could not copy automatically. Select and copy the safety number above.", "error");
+      }
+    });
+  };
+  wireCopy("copy-my-fingerprint", "my-fingerprint");
+  wireCopy("copy-contact-fingerprint", "contact-fingerprint");
+
+  return {
+    closeContactPopover: () => {
+      const contactPair = pairs.find((p) => p.wrap.id === "contact-security-bar");
+      if (contactPair) setOpen(contactPair, false);
+    },
+  };
+}
+const safetyPopovers = initSafetyPopovers();
 
 async function acknowledge(id) {
   return new Promise((resolve) => {
@@ -236,8 +531,22 @@ function deliveryFailure(error) {
   return { reason, title, detail };
 }
 
-function showRejectedDelivery(id, failure) {
+function clearRejectedNotice(id) {
+  rejectedDeliveries.get(id)?.remove();
+  rejectedDeliveries.delete(id);
+  for (const [peerKey, map] of rejectedByPeer.entries()) {
+    if (map.delete(id)) {
+      if (map.size === 0) rejectedByPeer.delete(peerKey);
+      syncPeerBadge(peerKey);
+    }
+  }
+}
+
+function showRejectedDelivery(id, failure, sender = "") {
   if (!Number.isSafeInteger(id) || id <= 0) return;
+  const peerKey = typeof sender === "string" && /^[a-z0-9_]{3,32}$/.test(sender.trim().toLowerCase())
+    ? sender.trim().toLowerCase()
+    : "_general";
   const existing = rejectedDeliveries.get(id);
   if (existing) {
     existing.querySelector(".rejected-title").textContent = failure.title;
@@ -264,16 +573,23 @@ function showRejectedDelivery(id, failure) {
     button.disabled = true;
     // SECURITY: rejected content is removed only by this explicit user action.
     if (await acknowledge(id)) {
-      notice.remove();
-      rejectedDeliveries.delete(id);
+      clearRejectedNotice(id);
+      if (isSplitChat) renderActiveThread();
     } else {
       button.disabled = false;
       setStatus("Could not confirm dismissal. Reconnect to check pending messages.", "error");
     }
   });
   notice.append(title, detail, label, button);
-  element("messages-list").appendChild(notice);
   rejectedDeliveries.set(id, notice);
+  if (isSplitChat) {
+    if (!rejectedByPeer.has(peerKey)) rejectedByPeer.set(peerKey, new Map());
+    rejectedByPeer.get(peerKey).set(id, notice);
+    if (peerKey === activePeer || peerKey === "_general") renderActiveThread();
+    else syncPeerBadge(peerKey);
+  } else {
+    element("messages-list").appendChild(notice);
+  }
 }
 
 function setStatus(text, type = "info") {
@@ -323,7 +639,73 @@ function hideAlert() {
   element("security-alert").classList.add("is-hidden");
   element("alert-actions").replaceChildren();
 }
-function appendMessage(peer, sender, text, isSelf = false, kind = "text", hiddenSecret = null, audioBlob = null, scanWarnings = [], attachment = null) {
+function createStegoRevealBlock({
+  plaintext,
+  metaText = null,
+  labelText = null,
+  warnings = [],
+  buttonLabel = "Extract & Reveal Message",
+  hideLabel = "Hide Message",
+  buttonClass = "btn btn--primary btn--small stego-reveal-btn",
+  secretClass = "message-body stego-secret-text",
+  onFirstReveal = null,
+}) {
+  const box = document.createElement("div");
+  box.className = "stego-secret-box is-hidden";
+  box.hidden = true;
+
+  if (labelText) {
+    const label = document.createElement("strong");
+    label.className = "stego-secret-label";
+    label.textContent = labelText;
+    box.appendChild(label);
+  }
+  if (metaText) {
+    const meta = document.createElement("div");
+    meta.className = "stego-secret-meta";
+    meta.textContent = metaText;
+    box.appendChild(meta);
+  }
+  if (warnings.length > 0) {
+    box.appendChild(createScanBanner(warnings));
+  }
+  const secretEl = document.createElement("div");
+  secretEl.className = secretClass;
+  // SECURITY: user-supplied text is never parsed as markup and bidi controls are made visible.
+  secretEl.textContent = formatBidiText(plaintext);
+  box.appendChild(secretEl);
+
+  let hasRevealed = false;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = buttonClass;
+  button.setAttribute("aria-expanded", "false");
+  button.textContent = buttonLabel;
+  button.addEventListener("click", () => {
+    const reveal = box.hidden;
+    box.hidden = !reveal;
+    box.classList.toggle("is-hidden", !reveal);
+    button.setAttribute("aria-expanded", String(reveal));
+    button.textContent = reveal ? hideLabel : buttonLabel;
+    if (reveal && !hasRevealed) {
+      hasRevealed = true;
+      if (typeof onFirstReveal === "function") onFirstReveal();
+    }
+  });
+
+  const warningBadge = warnings.length > 0 ? document.createElement("span") : null;
+  if (warningBadge) {
+    warningBadge.className = "stego-warning-badge";
+    warningBadge.textContent = "Safety notice";
+  }
+
+  return { button, warningBadge, box };
+}
+
+function appendMessage(
+  peer, sender, text, isSelf = false, kind = "text", hiddenSecret = null, audioBlob = null, scanWarnings = [], attachment = null,
+  { stegoBlob = null, ts = null, secretScanWarnings = [], recordKey = null, viewedAt = null, expiresAt = null, countUnread = true } = {},
+) {
   const item = document.createElement("div");
   item.className = `message-item message-item--${isSelf ? "outgoing" : "incoming"}`;
   item.dataset.kind = kind;
@@ -335,79 +717,189 @@ function appendMessage(peer, sender, text, isSelf = false, kind = "text", hidden
   header.appendChild(name);
   if (kind === "stego") {
     const label = document.createElement("span");
-    label.className = "muted";
+    label.className = "muted message-carrier-badge";
     label.textContent = "Hidden in PNG";
     header.appendChild(label);
   } else if (kind === "audio_stego") {
     const label = document.createElement("span");
-    label.className = "muted";
+    label.className = "muted message-carrier-badge";
     label.textContent = "Hidden in Audio WAV";
     header.appendChild(label);
   } else if (kind === "attach_image") {
     const label = document.createElement("span");
-    label.className = "muted";
+    label.className = "muted message-carrier-badge";
     label.textContent = "Image attachment";
     header.appendChild(label);
   } else if (kind === "attach_audio") {
     const label = document.createElement("span");
-    label.className = "muted";
+    label.className = "muted message-carrier-badge";
     label.textContent = "Audio attachment";
     header.appendChild(label);
   }
+  const isStego = kind === "stego" || kind === "audio_stego" || hiddenSecret !== null;
+  const timerEl = document.createElement("span");
+  timerEl.className = "message-timer";
+  timerEl.textContent = formatCountdown(expiresAt, isStego);
+  header.appendChild(timerEl);
   item.appendChild(header);
-  // SCAN HOOK: show warning banner for suspicious text indicators; never auto-link or apply bidi controls.
-  if (scanWarnings.length > 0) {
-    item.appendChild(createScanBanner(scanWarnings));
-  }
-  if (text && text.length > 0) {
-    const body = document.createElement("div");
-    body.className = "message-body";
-    // SECURITY: user-supplied text is never parsed as markup and bidi controls are made visible.
-    body.textContent = formatBidiText(text);
-    item.appendChild(body);
-  }
-  // TEXT-STEGO HOOK: recovered plaintext exists only in the rendered DOM.
-  if (hiddenSecret !== null) {
-    const label = document.createElement("strong");
-    label.textContent = "Hidden secret";
-    const secret = document.createElement("div");
-    secret.className = "message-body text-stego-secret";
-    secret.textContent = formatBidiText(hiddenSecret);
-    item.append(label, secret);
-  }
 
-  // ATTACH HOOK: render verified image or audio attachment via DOM APIs only.
-  if ((kind === "attach_image" || kind === "attach_audio") && attachment?.blob) {
-    const { element: mediaEl } = createAttachmentMediaElement({
-      kind,
-      blob: attachment.blob,
-      mime: attachment.mime,
-      ts: attachment.ts,
-      onRemove: () => item.remove(),
+  const safeTs = Number.isSafeInteger(ts) && ts > 0 ? ts : Date.now();
+  const revokers = [];
+  const peerKey = (peer || "").trim().toLowerCase();
+  let messageRecord = null;
+
+  if (kind === "stego" && stegoBlob) {
+    const mediaContainer = document.createElement("div");
+    mediaContainer.className = "message-media";
+
+    const pngUrl = trackObjectUrl(stegoBlob);
+    revokers.push(() => revokeTrackedUrl(pngUrl));
+    const imgEl = document.createElement("img");
+    imgEl.className = "message-image";
+    imgEl.alt = "Stego cover PNG";
+    imgEl.src = pngUrl;
+
+    const actions = document.createElement("div");
+    actions.className = "message-media-actions";
+
+    const downloadLink = document.createElement("a");
+    downloadLink.className = "btn btn--ghost btn--small download-link";
+    downloadLink.href = pngUrl;
+    downloadLink.download = `stego-${safeTs}.png`;
+    downloadLink.textContent = "Download PNG";
+
+    const reveal = createStegoRevealBlock({
+      plaintext: text,
+      metaText: "Verified ECDSA signature · Decrypted from PNG RGB LSBs",
+      warnings: scanWarnings,
+      onFirstReveal: () => { if (messageRecord && !isSelf) stampRecordViewed(messageRecord); },
     });
-    item.appendChild(mediaEl);
-  }
+    actions.append(downloadLink, reveal.button);
+    if (reveal.warningBadge) actions.appendChild(reveal.warningBadge);
 
-  if (kind === "audio_stego" && audioBlob) {
+    mediaContainer.append(imgEl, actions, reveal.box);
+    item.appendChild(mediaContainer);
+  } else if (kind === "audio_stego" && audioBlob) {
     const mediaContainer = document.createElement("div");
     mediaContainer.className = "message-media";
 
     const audioEl = document.createElement("audio");
+    audioEl.className = "message-audio";
     audioEl.controls = true;
-    const audioUrl = URL.createObjectURL(audioBlob);
+    // SECURITY: never autoplay received audio carriers.
+    audioEl.autoplay = false;
+    audioEl.preload = "metadata";
+    const audioUrl = trackObjectUrl(audioBlob);
+    revokers.push(() => revokeTrackedUrl(audioUrl));
     audioEl.src = audioUrl;
+
+    const actions = document.createElement("div");
+    actions.className = "message-media-actions";
 
     const downloadLink = document.createElement("a");
     downloadLink.className = "btn btn--ghost btn--small download-link";
     downloadLink.href = audioUrl;
-    downloadLink.download = `stego_${Date.now()}.wav`;
+    downloadLink.download = `stego-${safeTs}.wav`;
     downloadLink.textContent = "Download WAV";
 
-    mediaContainer.append(audioEl, downloadLink);
+    const reveal = createStegoRevealBlock({
+      plaintext: text,
+      metaText: "Verified ECDSA signature · Decrypted from 16-bit WAV LSBs",
+      warnings: scanWarnings,
+      onFirstReveal: () => { if (messageRecord && !isSelf) stampRecordViewed(messageRecord); },
+    });
+    actions.append(downloadLink, reveal.button);
+    if (reveal.warningBadge) actions.appendChild(reveal.warningBadge);
+
+    mediaContainer.append(audioEl, actions, reveal.box);
     item.appendChild(mediaContainer);
+  } else {
+    // SCAN HOOK: show warning banner for suspicious text indicators; never auto-link or apply bidi controls.
+    if (scanWarnings.length > 0) {
+      item.appendChild(createScanBanner(scanWarnings));
+    }
+    if (text && text.length > 0) {
+      const body = document.createElement("div");
+      body.className = "message-body";
+      // SECURITY: user-supplied text is never parsed as markup and bidi controls are made visible.
+      body.textContent = formatBidiText(text);
+      item.appendChild(body);
+    }
+    // TEXT-STEGO HOOK: recovered plaintext exists only in the rendered DOM.
+    if (hiddenSecret !== null) {
+      const reveal = createStegoRevealBlock({
+        plaintext: hiddenSecret,
+        labelText: "Hidden secret",
+        warnings: secretScanWarnings,
+        buttonLabel: "Stego carrier detected · Reveal hidden message",
+        hideLabel: "Hide hidden message",
+        buttonClass: "stego-pill-btn",
+        secretClass: "message-body text-stego-secret stego-secret-text",
+        onFirstReveal: () => { if (messageRecord && !isSelf) stampRecordViewed(messageRecord); },
+      });
+      const controls = document.createElement("div");
+      controls.className = "stego-text-controls";
+      controls.appendChild(reveal.button);
+      if (reveal.warningBadge) controls.appendChild(reveal.warningBadge);
+      item.append(controls, reveal.box);
+    }
+
+    // ATTACH HOOK: render verified image or audio attachment via DOM APIs only.
+    if ((kind === "attach_image" || kind === "attach_audio") && attachment?.blob) {
+      const { element: mediaEl, revoke } = createAttachmentMediaElement({
+        kind,
+        blob: attachment.blob,
+        mime: attachment.mime,
+        ts: attachment.ts,
+        onRemove: () => {
+          item.remove();
+          if (messageRecord) {
+            const liveIdx = liveMessages.indexOf(messageRecord);
+            if (liveIdx !== -1) liveMessages.splice(liveIdx, 1);
+            if (messageRecord.recordKey) {
+              void deleteCachedMessage(currentUsername, messageRecord.recordKey).catch(() => {});
+            }
+          }
+          if (isSplitChat && messageRecord) {
+            const list = threads.get(peerKey);
+            if (list) {
+              const idx = list.indexOf(messageRecord);
+              if (idx !== -1) list.splice(idx, 1);
+            }
+            if (peerKey === activePeer) renderActiveThread();
+          }
+        },
+      });
+      revokers.push(revoke);
+      item.appendChild(mediaEl);
+    }
   }
+  messageRecord = {
+    element: item,
+    revokers,
+    peerKey,
+    recordKey,
+    kind,
+    isStego,
+    isSelf,
+    viewedAt,
+    expiresAt,
+    timerEl,
+  };
+  liveMessages.push(messageRecord);
   // Route the message into the conversation with `peer` (the other person).
-  conversations.add(peer, item, { incoming: !isSelf });
+  if (isSplitChat) {
+    if (!threads.has(peerKey)) threads.set(peerKey, []);
+    threads.get(peerKey).push(messageRecord);
+    if (peerKey === activePeer) {
+      renderActiveThread();
+    } else if (!isSelf && countUnread) {
+      unreadCounts.set(peerKey, (unreadCounts.get(peerKey) || 0) + 1);
+      syncPeerBadge(peerKey);
+    }
+  } else {
+    conversations.add(peer, item, { incoming: !isSelf });
+  }
 }
 function identityKeyPairs(identity) {
   return {
@@ -445,10 +937,50 @@ async function publishIdentity(identity, reset = false) {
     throw new Error("Public key upload failed; reload to retry safely");
   }
 }
-function activateIdentity(identity) {
+async function restoreCachedThreads() {
+  if (!isSplitChat || cacheRestored) return;
+  cacheRestored = true;
+  try {
+    const entries = await loadCachedMessages(currentUsername);
+    for (const entry of entries) {
+      const p = entry.payload || {};
+      const stegoBlob = p.kind === "stego" && p.carrierB64
+        ? new Blob([fromB64(p.carrierB64)], { type: "image/png" })
+        : null;
+      const audioBlob = p.kind === "audio_stego" && p.carrierB64
+        ? new Blob([fromB64(p.carrierB64)], { type: "audio/wav" })
+        : null;
+      appendMessage(
+        entry.peer,
+        p.sender || entry.peer,
+        p.text || "",
+        Boolean(p.isSelf),
+        p.kind || "text",
+        p.hiddenSecret ?? null,
+        audioBlob,
+        p.scanWarnings || [],
+        null,
+        {
+          stegoBlob,
+          ts: p.ts || entry.createdAt,
+          secretScanWarnings: p.secretScanWarnings || [],
+          recordKey: entry.recordKey,
+          viewedAt: entry.viewedAt,
+          expiresAt: entry.expiresAt,
+          countUnread: !p.isSelf && entry.viewedAt === null,
+        },
+      );
+    }
+  } catch { /* Ignore cache restore failures; live session remains functional. */ }
+}
+
+async function activateIdentity(identity) {
   localIdentity = identity;
   element("my-fingerprint").textContent = identity.fingerprint;
+  const pillLabel = element("my-key-pill-label");
+  if (pillLabel) pillLabel.textContent = "Identity key · Verified";
   hideAlert();
+  await restoreCachedThreads();
   if (!socket.connected) socket.connect();
   updateSendButton();
 }
@@ -468,12 +1000,14 @@ async function createAndUploadIdentity(reset = false) {
   // SECURITY: commit private keys before publishing their public halves.
   await saveIdentity(identity);
   await publishIdentity(identity, reset);
-  activateIdentity(identity);
+  await activateIdentity(identity);
 }
 function showIdentityWarning(title, message) {
   localIdentity = null;
   socket.disconnect();
   element("my-fingerprint").textContent = "KEYS MISSING";
+  const pillLabel = element("my-key-pill-label");
+  if (pillLabel) pillLabel.textContent = "Identity key · Missing";
   updateSendButton();
   showAlert(title, message, [{ label: "Reset keys", onClick: async () => {
     try { await createAndUploadIdentity(true); }
@@ -499,7 +1033,7 @@ async function initIdentity() {
         showIdentityWarning("Identity Keys Changed", "This browser's keys differ from your published keys. Use the browser holding the current keys, or explicitly reset them. Resetting cannot recover older messages.");
         return;
       }
-      activateIdentity(identity);
+      await activateIdentity(identity);
     } else if (!me.has_keys) await createAndUploadIdentity();
     else showIdentityWarning("Identity Keys Missing", "The private keys on this browser are missing. Old or queued messages encrypted to the lost keys cannot be recovered. Reset keys explicitly to receive new messages.");
   };
@@ -601,6 +1135,7 @@ recipientInput.addEventListener("input", () => {
   checkingContact = false;
   currentRecipientKeyData = null;
   element("contact-security-bar").classList.add("is-hidden");
+  safetyPopovers.closeContactPopover();
   updateSendButton();
   if (localIdentity) recipientTimer = setTimeout(() => checkContactKeys(selectedRecipient()), 300);
 });
@@ -636,12 +1171,17 @@ async function handleIncoming(payload) {
     return;
   }
   // SCAN HOOK: scan received carrier bytes after signature verification and before any decode or extraction.
+  let verifiedPngBytes = null;
   if (env.kind === "stego" || env.kind === "audio_stego") {
     let carrierScan;
+    let pngBytes = null;
     try {
-      carrierScan = env.kind === "stego"
-        ? scanPng(fromB64(env.img))
-        : scanWav(fromB64(env.audio));
+      if (env.kind === "stego") {
+        pngBytes = fromB64(env.img);
+        carrierScan = scanPng(pngBytes);
+      } else {
+        carrierScan = scanWav(fromB64(env.audio));
+      }
     } catch {
       // SECURITY: fail closed on any scanner error.
       carrierScan = { verdict: "blocked", codes: ["scan_error"] };
@@ -651,15 +1191,18 @@ async function handleIncoming(payload) {
       error.code = "unsafe_file";
       throw error;
     }
+    if (env.kind === "stego") verifiedPngBytes = pngBytes;
   }
-  let text = "", audioBlob = null, attachment = null;
+  let text = "", audioBlob = null, audioBytes = null, stegoBlob = null, attachment = null;
   try {
     if (env.kind === "stego") {
       text = await decryptStego({ ownEcdhPrivateKey: localIdentity.ecdhPrivateKey, env });
+      stegoBlob = new Blob([verifiedPngBytes], { type: "image/png" });
     } else if (env.kind === "audio_stego") {
       const decrypted = await decryptAudioStego({ ownEcdhPrivateKey: localIdentity.ecdhPrivateKey, env });
       text = decrypted.plaintext;
-      audioBlob = new Blob([decrypted.wavBytes], { type: "audio/wav" });
+      audioBytes = decrypted.wavBytes;
+      audioBlob = new Blob([audioBytes], { type: "audio/wav" });
     } else if (env.kind === "attach_image" || env.kind === "attach_audio") {
       // ATTACH HOOK: decrypt raw attachment bytes in memory before receiver scan.
       const plainBytes = await decryptBytes({ ownEcdhPrivateKey: localIdentity.ecdhPrivateKey, env });
@@ -694,11 +1237,44 @@ async function handleIncoming(payload) {
   const secretScan = hidden?.hidden && hidden.secret !== null
     ? scanText(hidden.secret, { stegoCarriersExpected: false })
     : { codes: [] };
-  const textWarnings = mergeScanCodes(outerScan.codes, secretScan.codes);
-  appendMessage(env.sender, env.sender, hidden?.cover ?? text, false, env.kind, hidden?.secret ?? null, audioBlob, textWarnings, attachment);
+  const isStego = env.kind === "stego" || env.kind === "audio_stego" || Boolean(hidden?.hidden);
+  const viewedNow = !isStego && isSplitChat && env.sender === activePeer && document.visibilityState === "visible";
+  const viewedAt = viewedNow ? Date.now() : null;
+  const expiresAt = viewedNow ? viewedAt + POST_VIEW_TTL_MS : null;
+  const carrierBytes = env.kind === "stego"
+    ? verifiedPngBytes
+    : env.kind === "audio_stego"
+      ? audioBytes
+      : null;
+  const recordKey = await cacheMessageRecord({
+    peer: env.sender,
+    sender: env.sender,
+    text: hidden?.cover ?? text,
+    isSelf: false,
+    kind: env.kind,
+    hiddenSecret: hidden?.secret ?? null,
+    scanWarnings: outerScan.codes,
+    secretScanWarnings: secretScan.codes,
+    carrierBytes,
+    ts: env.ts,
+    viewedAt,
+    expiresAt,
+  });
+  appendMessage(
+    env.sender,
+    env.sender,
+    hidden?.cover ?? text,
+    false,
+    env.kind,
+    hidden?.secret ?? null,
+    audioBlob,
+    outerScan.codes,
+    attachment,
+    { stegoBlob, ts: env.ts, secretScanWarnings: secretScan.codes, recordKey, viewedAt, expiresAt },
+  );
   await markSignatureSeen(hash);
-  rejectedDeliveries.get(payload.id)?.remove();
-  rejectedDeliveries.delete(payload.id);
+  clearRejectedNotice(payload.id);
+  if (isSplitChat && env.sender === activePeer) renderActiveThread();
   await acknowledge(payload.id);
 }
 socket.on("message", (payload) => {
@@ -708,7 +1284,7 @@ socket.on("message", (payload) => {
     catch (error) {
       const failure = deliveryFailure(error);
       setStatus(`Message rejected: ${failure.reason}`, "error");
-      showRejectedDelivery(payload?.id, failure);
+      showRejectedDelivery(payload?.id, failure, payload?.sender);
     }
   });
 });
@@ -764,10 +1340,16 @@ element("chat-form").addEventListener("submit", async (event) => {
       sender: currentUsername, recipient, text };
     const result = cover ? await encryptStego({ ...params, coverBlob: cover, maxStegoBytes }) : null;
     // SCAN HOOK: self-test the generated stego PNG before emitting over the socket.
+    let outPngBytes = null;
     if (result) {
       let outScan;
-      try { outScan = scanPng(fromB64(result.envelope.img)); }
-      catch { outScan = { verdict: "blocked", codes: ["png_truncated"] }; }
+      try {
+        outPngBytes = fromB64(result.envelope.img);
+        outScan = scanPng(outPngBytes);
+      } catch {
+        outPngBytes = null;
+        outScan = { verdict: "blocked", codes: ["png_truncated"] };
+      }
       if (outScan.verdict !== "clean") {
         // SECURITY: fail closed if generated stego PNG fails carrier validation.
         setStatus(`Generated PNG failed safety check (${outScan.codes.join(", ")}).`, "error");
@@ -796,7 +1378,34 @@ element("chat-form").addEventListener("submit", async (event) => {
       return;
     }
     const sentWarnings = scanText(text, { stegoCarriersExpected: false }).codes;
-    appendMessage(recipient, currentUsername, text, true, envelope.kind, null, null, sentWarnings);
+    const viewedAt = Date.now();
+    const expiresAt = viewedAt + POST_VIEW_TTL_MS;
+    const recordKey = await cacheMessageRecord({
+      peer: recipient,
+      sender: currentUsername,
+      text,
+      isSelf: true,
+      kind: envelope.kind,
+      hiddenSecret: null,
+      scanWarnings: sentWarnings,
+      secretScanWarnings: [],
+      carrierBytes: outPngBytes,
+      ts: envelope.ts,
+      viewedAt,
+      expiresAt,
+    });
+    appendMessage(
+      recipient,
+      currentUsername,
+      text,
+      true,
+      envelope.kind,
+      null,
+      null,
+      sentWarnings,
+      null,
+      { stegoBlob: outPngBytes ? new Blob([outPngBytes], { type: "image/png" }) : null, ts: envelope.ts, recordKey, viewedAt, expiresAt },
+    );
     if (cover && selectedCover === cover) removeCover();
     setStatus("Message sent", "success");
     if (messageInput.value === text) messageInput.value = "";
@@ -859,11 +1468,12 @@ async function sendAttachment(staged) {
       setStatus(`${label} not sent: ${reasons.has(ack?.error) ? ack.error : "server rejected the envelope"}`, "error");
       return false;
     }
+    const viewedAt = Date.now();
     appendMessage(recipient, currentUsername, "", true, kind, null, null, [], {
       blob: new Blob([staged.bytes], { type: staged.mime }),
       mime: staged.mime,
       ts: envelope.ts,
-    });
+    }, { viewedAt, expiresAt: viewedAt + POST_VIEW_TTL_MS });
     setStatus(`${label} sent`, "success");
     return true;
   } catch {

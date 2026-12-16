@@ -1,10 +1,24 @@
 /** Explicit contact requests; independent from cryptographic key trust. */
-export function createPhonebook({ socket, onChange }) {
+export function createPhonebook({ socket, onChange, onSelectContact = null }) {
   const element = (id) => document.getElementById(id);
   const accepted = new Set();
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const splitMode = Boolean(element("phonebook-requests-list"));
+  const badges = new Map();
+  let activePeer = "";
   let refreshNumber = 0;
   let changing = false;
+
+  const drawerToggle = element("phonebook-drawer-toggle");
+  const drawer = element("phonebook-drawer");
+  if (splitMode && drawerToggle && drawer) {
+    drawerToggle.addEventListener("click", () => {
+      const open = drawer.hidden;
+      drawer.hidden = !open;
+      drawer.classList.toggle("is-hidden", !open);
+      drawerToggle.setAttribute("aria-expanded", String(open));
+    });
+  }
 
   function status(message) { element("phonebook-status").textContent = message; }
   function node(tag, text, className = "") {
@@ -24,7 +38,108 @@ export function createPhonebook({ socket, onChange }) {
     });
     return button;
   }
+  function applyRowState(row, username) {
+    if (!row) return;
+    row.classList.toggle("is-active", username === activePeer);
+    const state = badges.get(username) || { unread: 0, rejected: 0 };
+    const unreadEl = row.querySelector(".contact-unread-badge");
+    if (unreadEl) {
+      unreadEl.textContent = String(state.unread);
+      unreadEl.classList.toggle("is-hidden", state.unread <= 0);
+    }
+    const alertEl = row.querySelector(".contact-alert-badge");
+    if (alertEl) {
+      alertEl.classList.toggle("is-hidden", state.rejected <= 0);
+    }
+  }
+
+  function renderSplit(contacts) {
+    const list = element("phonebook-list");
+    const requestsList = element("phonebook-requests-list");
+    const options = element("phonebook-options");
+    const pendingBadge = element("phonebook-pending-badge");
+    list.replaceChildren();
+    requestsList.replaceChildren();
+    options.replaceChildren();
+
+    const approved = contacts.filter((c) => c.status === "accepted");
+    const pending = contacts.filter((c) => c.status !== "accepted");
+    const incomingCount = pending.filter((c) => c.status === "incoming").length;
+    if (pendingBadge) {
+      pendingBadge.textContent = String(incomingCount);
+      pendingBadge.classList.toggle("is-hidden", incomingCount <= 0);
+    }
+
+    if (!approved.length) {
+      list.append(node("li", "No approved contacts yet. Use Add / Requests above to connect.", "phonebook-empty"));
+    }
+    for (const contact of approved) {
+      const option = document.createElement("option");
+      option.value = contact.username;
+      options.append(option);
+
+      const row = node("li", "", "phonebook-entry contact-row");
+      row.dataset.username = contact.username;
+      row.dataset.status = contact.status;
+
+      const selectBtn = document.createElement("button");
+      selectBtn.type = "button";
+      selectBtn.className = "contact-select-btn";
+
+      const meta = node("div", "", "phonebook-identity");
+      meta.append(node("strong", contact.username), node("span", "Approved contact", "contact-row-sub"));
+
+      const badgeGroup = node("span", "", "contact-badges");
+      const unreadEl = node("span", "0", "conversation-badge contact-unread-badge is-hidden");
+      const alertEl = node("span", "!", "contact-alert-badge is-hidden");
+      alertEl.title = "Rejected message";
+      badgeGroup.append(unreadEl, alertEl);
+
+      selectBtn.append(meta, badgeGroup);
+      selectBtn.addEventListener("click", () => {
+        if (typeof onSelectContact === "function") {
+          onSelectContact(contact.username);
+        } else {
+          const recipient = element("recipient-input");
+          recipient.value = contact.username;
+          recipient.dispatchEvent(new Event("input"));
+        }
+      });
+
+      const removeBtn = action("Remove", () => mutate("/api/contacts/" + encodeURIComponent(contact.username), "DELETE"));
+      removeBtn.classList.add("contact-remove-btn");
+
+      row.append(selectBtn, removeBtn);
+      applyRowState(row, contact.username);
+      list.append(row);
+    }
+
+    if (!pending.length) {
+      requestsList.append(node("li", "No pending requests.", "phonebook-empty"));
+      return;
+    }
+    for (const contact of pending) {
+      const row = node("li", "", "phonebook-entry");
+      row.dataset.username = contact.username;
+      row.dataset.status = contact.status;
+      const identity = node("div", "", "phonebook-identity");
+      identity.append(node("strong", contact.username), node("span", {
+        incoming: "Wants to connect", outgoing: "Waiting for acceptance",
+      }[contact.status]));
+      const actions = node("div", "", "phonebook-actions");
+      const path = "/api/contacts/" + encodeURIComponent(contact.username);
+      if (contact.status === "incoming") {
+        actions.append(action("Accept", () => mutate(path + "/accept", "POST")));
+      }
+      actions.append(action({ incoming: "Decline", outgoing: "Cancel request" }[contact.status],
+        () => mutate(path, "DELETE")));
+      row.append(identity, actions);
+      requestsList.append(row);
+    }
+  }
+
   function render(contacts) {
+    if (splitMode) { renderSplit(contacts); return; }
     const list = element("phonebook-list");
     const options = element("phonebook-options");
     list.replaceChildren(); options.replaceChildren();
@@ -113,5 +228,26 @@ export function createPhonebook({ socket, onChange }) {
   element("phonebook-refresh").addEventListener("click", () => { status(""); void refresh(); });
   socket.on("contacts_changed", refresh);
   socket.on("connect", refresh);
-  return { isAccepted: (username) => accepted.has(username), refresh };
+  function setActive(username) {
+    activePeer = (username || "").trim().toLowerCase();
+    if (!splitMode) return;
+    for (const row of element("phonebook-list").querySelectorAll(".contact-row")) {
+      row.classList.toggle("is-active", row.dataset.username === activePeer);
+    }
+  }
+
+  function setBadge(username, { unread = 0, rejected = 0 } = {}) {
+    const key = (username || "").trim().toLowerCase();
+    if (!key) return;
+    badges.set(key, { unread, rejected });
+    if (!splitMode) return;
+    for (const row of element("phonebook-list").querySelectorAll(".contact-row")) {
+      if (row.dataset.username === key) {
+        applyRowState(row, key);
+        break;
+      }
+    }
+  }
+
+  return { isAccepted: (username) => accepted.has(username), refresh, setActive, setBadge };
 }

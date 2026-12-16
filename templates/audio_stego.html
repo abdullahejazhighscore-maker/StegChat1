@@ -12,11 +12,21 @@
   <span class="privacy-pill">{{ icon('shield') }} End-to-end encrypted</span>
 </header>
 
-<section class="panel chat-panel audio-composer" data-max-audio-bytes="{{ config.MAX_AUDIO_STEGO_BYTES }}">
+<section class="panel chat-panel audio-composer" data-max-audio-bytes="{{ config.MAX_AUDIO_STEGO_BYTES }}" data-max-stego-bytes="{{ config.MAX_STEGO_BYTES }}" data-max-attach-image-bytes="{{ config.MAX_ATTACH_IMAGE_BYTES }}" data-max-attach-audio-bytes="{{ config.MAX_ATTACH_AUDIO_BYTES }}" data-scan-max-image-dim="{{ config.SCAN_MAX_IMAGE_DIM }}" data-scan-max-image-pixels="{{ config.SCAN_MAX_IMAGE_PIXELS }}">
   <div class="chat-header">
     <div class="user-meta">
       <div><span class="muted">Logged in as </span><strong id="current-username" class="username-label">{{ current_user.username }}</strong></div>
-      <div class="fingerprint-badge" id="my-fingerprint-box" title="Your public key fingerprint"><span class="muted">Your key</span><span id="my-fingerprint" class="mono">Loading...</span></div>
+      <div class="safety-popover-wrap" id="my-fingerprint-box">
+        <button type="button" id="my-key-pill" class="safety-pill-btn" aria-expanded="false" aria-controls="my-key-popover">{{ icon('lock') }} <span id="my-key-pill-label">Identity key &middot; Loading&hellip;</span></button>
+        <div id="my-key-popover" class="safety-popover is-hidden" hidden role="region" aria-label="Your public safety number">
+          <div class="safety-popover-header">
+            <strong>Verify safety number</strong>
+            <button type="button" id="copy-my-fingerprint" class="btn btn--ghost btn--small">Copy</button>
+          </div>
+          <div id="my-fingerprint" class="mono safety-fingerprint">Loading...</div>
+          <p class="safety-note">Public safety number (SHA-256 of your public keys). Private keys stay non-extractable in this browser.</p>
+        </div>
+      </div>
     </div>
     <div class="audio-tab-switches">
       <button type="button" id="tab-embed-btn" class="btn btn--ghost btn--small is-active">{{ icon('audio') }} Embed & Send</button>
@@ -34,9 +44,17 @@
     <div class="recipient-bar">
       <label for="recipient-input">To</label>
       <input type="text" id="recipient-input" class="recipient-input" list="phonebook-options" placeholder="Choose an approved phonebook contact" autocomplete="off" spellcheck="false" required>
-    </div>
-    <div id="contact-security-bar" class="contact-security-bar is-hidden">
-      <span class="muted">Contact key</span><span id="contact-fingerprint" class="mono"></span>
+      <div id="contact-security-bar" class="contact-security-bar safety-popover-wrap is-hidden">
+        <button type="button" id="contact-key-pill" class="safety-pill-btn safety-pill-btn--contact" aria-expanded="false" aria-controls="contact-key-popover">{{ icon('shield') }} <span>End-to-end encrypted &middot; Verify key</span></button>
+        <div id="contact-key-popover" class="safety-popover safety-popover--end is-hidden" hidden role="region" aria-label="Contact public safety number">
+          <div class="safety-popover-header">
+            <strong>Contact safety number</strong>
+            <button type="button" id="copy-contact-fingerprint" class="btn btn--ghost btn--small">Copy</button>
+          </div>
+          <div id="contact-fingerprint" class="mono safety-fingerprint"></div>
+          <p class="safety-note">Compare this public safety number with your contact through a trusted channel.</p>
+        </div>
+      </div>
     </div>
 
     <div class="image-composer-grid audio-composer-grid">
@@ -124,7 +142,7 @@
     <div class="section-heading">
       <div>
         <h2>Extract Secret from WAV File</h2>
-        <p class="muted">Select a stego WAV audio file to extract the hidden payload using your private identity keys or a sender's public keys.</p>
+        <p class="muted">Chat-sent audio messages use per-message ephemeral ECDH keys and authenticated AAD, so they are verified and revealed directly inside your Chat message bubble. To verify and extract an audio carrier offline here, choose the WAV file and paste its signed <code>audio_stego</code> envelope JSON.</p>
       </div>
       <span class="availability-badge">{{ icon('lock') }} Client-side only</span>
     </div>
@@ -136,8 +154,8 @@
       <audio id="extract-audio-player" controls preload="metadata"></audio>
     </div>
     <div class="field">
-      <label for="extract-sender-input">Sender username (to verify signature and key agreement)</label>
-      <input type="text" id="extract-sender-input" placeholder="Sender username" autocomplete="off" spellcheck="false">
+      <label for="extract-envelope-input">Signed message envelope JSON (verifies sender signature, TOFU key trust, and ephemeral key agreement)</label>
+      <textarea id="extract-envelope-input" class="message-input" rows="4" placeholder="Paste signed audio_stego envelope JSON" autocomplete="off" spellcheck="false"></textarea>
     </div>
     <button type="button" id="extract-action-btn" class="btn btn--primary" disabled>{{ icon('lock') }} Extract & Decrypt</button>
     <div id="extract-status" class="chat-status" role="status" aria-live="polite"></div>

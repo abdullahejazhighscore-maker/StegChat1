@@ -31,13 +31,13 @@ const DEFAULT_MAX_ATTACH_AUDIO_BYTES = 4194304;
 const MAX_SHRINK_RETRIES = 3;
 const activeObjectUrls = new Set();
 
-function trackObjectUrl(blob) {
+export function trackObjectUrl(blob) {
   const url = URL.createObjectURL(blob);
   activeObjectUrls.add(url);
   return url;
 }
 
-function revokeTrackedUrl(url) {
+export function revokeTrackedUrl(url) {
   if (!url) return;
   URL.revokeObjectURL(url);
   activeObjectUrls.delete(url);
@@ -51,6 +51,12 @@ export function revokeAllAttachmentUrls() {
     URL.revokeObjectURL(url);
   }
   activeObjectUrls.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) revokeAllAttachmentUrls();
+  });
 }
 
 /**
@@ -618,10 +624,6 @@ export function createAttachmentComposer({ chatPanel, onSendAttachment, onStateC
     } finally {
       onStateChange();
     }
-  });
-
-  window.addEventListener("pagehide", (event) => {
-    if (!event.persisted) revokeAllAttachmentUrls();
   });
 
   return {

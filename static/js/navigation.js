@@ -1,4 +1,6 @@
-/** Presentation-only sidebar state. Never stores account or message data. */
+/** Presentation-only sidebar state and cryptographic cache wipe on logout. */
+import { clearAllCachedMessages } from "./keystore.js";
+
 const workspace = document.getElementById("workspace");
 const toggle = document.getElementById("sidebar-toggle");
 if (workspace && toggle) {
@@ -36,4 +38,22 @@ if (workspace && toggle) {
     }
   });
   render();
+}
+
+const logoutForm = document.getElementById("logout-form");
+if (logoutForm) {
+  let loggingOut = false;
+  logoutForm.addEventListener("submit", async (event) => {
+    if (loggingOut) return;
+    event.preventDefault();
+    loggingOut = true;
+    const username = (logoutForm.dataset.username || "").trim().toLowerCase();
+    if (username) {
+      await Promise.race([
+        clearAllCachedMessages(username).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+    }
+    logoutForm.submit();
+  });
 }

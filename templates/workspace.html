@@ -22,7 +22,7 @@
     <div class="sidebar-bottom">
       <div class="sidebar-privacy sidebar-label">{{ icon('shield') }}<p>Private by design.<br><span>Encrypted from end to end.</span></p></div>
       <div class="sidebar-account"><span class="account-avatar" aria-hidden="true">{{ current_user.username[:1]|upper }}</span><div class="sidebar-label"><strong>{{ current_user.username }}</strong><span>Your workspace</span></div></div>
-      <form method="post" action="{{ url_for('auth.logout') }}">
+      <form id="logout-form" method="post" action="{{ url_for('auth.logout') }}" data-username="{{ current_user.username }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="sidebar-link sidebar-logout" type="submit" title="Log out">{{ icon('exit') }}<span class="sidebar-label">Log out</span></button>
       </form>
