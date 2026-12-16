@@ -7,7 +7,7 @@
 {% block content %}
 <div class="auth-layout">
   <section class="auth-story" aria-label="About StegChat">
-    <a class="app-brand" href="{{ url_for('index') }}">{{ icon('brand') }}<span>StegChat</span></a>
+    <a class="app-brand app-logo" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='images/logo-on-dark.svg') }}" alt="StegChat" width="616" height="126"></a>
     <div class="auth-story-content">
       <h1>Messages only the two of you can read.</h1>
       <p>Chat normally, or hide a message inside a photo, a sound clip or a plain sentence.</p>

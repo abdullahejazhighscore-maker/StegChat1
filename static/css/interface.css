@@ -97,6 +97,7 @@
 .messages-empty { margin: auto; max-width: 340px; padding: 16px 20px; border-radius: 10px; background: rgb(255 255 255 / .88); text-align: center; color: var(--muted); }
 .split-messages-list > .messages-empty { margin-bottom: auto; }
 .messages-empty h2 { color: var(--ink); }
+.messages-empty-logo { display: block; width: auto; height: 40px; max-width: 100%; margin: 4px auto 16px; }
 .messages-empty > .ui-icon { display: none; }
 .messages-list:has(.message-thread:not(.is-hidden) .message-item, .rejected-delivery) > .messages-empty { display: none; }
 .message-thread { display: flex; flex-direction: column; gap: 6px; }
@@ -216,6 +217,10 @@
 .auth-story { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 40px; padding: 32px clamp(24px, 5vw, 72px); background: #1d3a30 url("../images/login-lock.avif") center bottom / cover no-repeat; color: #fff; }
 .auth-story::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(13 29 22 / .92) 0%, rgb(13 29 22 / .78) 22%, rgb(13 29 22 / .3) 38%, rgb(13 29 22 / 0) 50%); }
 .auth-story .app-brand, .auth-story .app-brand > .ui-icon { color: #fff; }
+/* StegChat logo (vector, transparent background). */
+.app-logo img { display: block; width: auto; height: 44px; }
+.app-logo-mark img { display: block; width: auto; height: 32px; }
+.site-header .brand img { display: block; width: auto; height: 28px; }
 .auth-story-content { max-width: 420px; }
 .auth-story-content h1 { font-size: 26px; }
 .auth-story-content p { color: rgb(255 255 255 / .85); }
@@ -246,6 +251,7 @@
   .auth-story { gap: 16px; min-height: 320px; padding: 24px; background-position: center 58%; }
   .auth-story::before { background: linear-gradient(180deg, rgb(13 29 22 / .9) 0%, rgb(13 29 22 / .72) 50%, rgb(13 29 22 / .25) 100%); }
   .auth-story-content h1 { font-size: var(--title); }
+  .app-logo img { height: 34px; }
   input:not([type="checkbox"]):not([type="file"]):not([type="submit"]), textarea, select { font-size: 16px; }
 }
 

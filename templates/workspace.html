@@ -8,7 +8,7 @@
 <div class="workspace" id="workspace">
   <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
     <div class="sidebar-top">
-      <a class="app-brand" href="{{ url_for('auth.chat_placeholder') }}" aria-label="StegChat home">{{ icon('brand') }}<span class="visually-hidden">StegChat</span></a>
+      <a class="app-brand app-logo-mark" href="{{ url_for('auth.chat_placeholder') }}"><img src="{{ url_for('static', filename='images/logo-mark.svg') }}" alt="StegChat home" width="109" height="126"></a>
       <button id="sidebar-toggle" class="icon-button" type="button" aria-label="Collapse sidebar" aria-controls="sidebar-navigation" aria-expanded="true">{{ icon('sidebar') }}</button>
     </div>
     <nav class="sidebar-navigation" id="sidebar-navigation" aria-label="Messages">

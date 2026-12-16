@@ -8,7 +8,7 @@
   <h1>{{ 'Hide in an image' if stego_mode else 'Text steganography' }}</h1>
   <p class="muted">{{ 'Choose a PNG, write your message, and send it.' if stego_mode else 'Send a cover with an encrypted hidden message.' }}</p>
 </header>{% endif %}
-<section class="panel chat-panel{% if stego_mode %} image-composer{% endif %}{% if split_chat %} split-chat-panel{% endif %}" data-split-chat="{{ 'true' if split_chat else 'false' }}" data-max-text-bytes="{{ config.MAX_TEXT_BYTES }}" data-max-stego-bytes="{{ config.MAX_STEGO_BYTES }}" data-max-audio-bytes="{{ config.MAX_AUDIO_STEGO_BYTES }}" data-max-attach-image-bytes="{{ config.MAX_ATTACH_IMAGE_BYTES }}" data-max-attach-audio-bytes="{{ config.MAX_ATTACH_AUDIO_BYTES }}" data-scan-max-image-dim="{{ config.SCAN_MAX_IMAGE_DIM }}" data-scan-max-image-pixels="{{ config.SCAN_MAX_IMAGE_PIXELS }}" data-require-cover="{{ 'true' if stego_mode else 'false' }}">
+<section class="panel chat-panel{% if stego_mode %} image-composer{% endif %}{% if split_chat %} split-chat-panel{% endif %}" data-split-chat="{{ 'true' if split_chat else 'false' }}" data-logo-src="{{ url_for('static', filename='images/logo-on-light.svg') }}" data-max-text-bytes="{{ config.MAX_TEXT_BYTES }}" data-max-stego-bytes="{{ config.MAX_STEGO_BYTES }}" data-max-audio-bytes="{{ config.MAX_AUDIO_STEGO_BYTES }}" data-max-attach-image-bytes="{{ config.MAX_ATTACH_IMAGE_BYTES }}" data-max-attach-audio-bytes="{{ config.MAX_ATTACH_AUDIO_BYTES }}" data-scan-max-image-dim="{{ config.SCAN_MAX_IMAGE_DIM }}" data-scan-max-image-pixels="{{ config.SCAN_MAX_IMAGE_PIXELS }}" data-require-cover="{{ 'true' if stego_mode else 'false' }}">
   <div class="chat-header">
     <div class="user-meta">
       <div><span class="muted identity-label">Signed in as </span><strong id="current-username" class="username-label">{{ current_user.username }}</strong></div>
@@ -58,7 +58,7 @@
         </div>
       </div>
       <div id="messages-list" class="messages-list split-messages-list" aria-live="polite" aria-label="Messages">
-        <div id="messages-empty" class="messages-empty"><h2 id="messages-empty-title">Select a chat</h2><p id="messages-empty-subtitle">Pick a contact on the left, or use New contact to add someone.</p></div>
+        <div id="messages-empty" class="messages-empty"><img class="messages-empty-logo" src="{{ url_for('static', filename='images/logo-on-light.svg') }}" alt="StegChat" width="616" height="126"><h2 id="messages-empty-title">Select a chat</h2><p id="messages-empty-subtitle">Pick a contact on the left, or use New contact to add someone.</p></div>
       </div>
       <div class="field cover-field is-hidden">
         <label for="cover-image">Cover image <span class="field-optional">OPAQUE PNG</span></label>

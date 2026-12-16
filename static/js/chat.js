@@ -320,6 +320,15 @@ function createEmptyStateNode() {
   detail.textContent = activePeer
     ? "Send a message or attachment below. Everything is end-to-end encrypted."
     : "Pick a contact on the left, or use New contact to add someone.";
+  if (!activePeer && chatPanel?.dataset.logoSrc) {
+    const logo = document.createElement("img");
+    logo.className = "messages-empty-logo";
+    logo.src = chatPanel.dataset.logoSrc;
+    logo.alt = "StegChat";
+    logo.width = 616;
+    logo.height = 126;
+    empty.append(logo);
+  }
   empty.append(title, detail);
   return empty;
 }
