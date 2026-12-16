@@ -1,0 +1,45 @@
+{# In-chat 3-mode steganography popup; behaviour lives in static/js/stego_dialog.js. #}
+<dialog id="stego-dialog" class="app-dialog stego-dialog" aria-labelledby="stego-dialog-title">
+  <div class="app-dialog-header">
+    <div>
+      <h2 id="stego-dialog-title">Hide a message</h2>
+      <p class="muted">For <strong id="stego-dialog-peer"></strong> &middot; encrypted first, then hidden</p>
+    </div>
+    <button type="button" id="stego-close-btn" class="icon-button" aria-label="Close">{{ icon('close') }}</button>
+  </div>
+  <div class="stego-tabs" role="tablist" aria-label="Carrier">
+    <button type="button" role="tab" id="stego-tab-image" class="stego-tab" data-mode="image" aria-selected="true" aria-controls="stego-panel-image">{{ icon('image') }}<span>Image</span></button>
+    <button type="button" role="tab" id="stego-tab-audio" class="stego-tab" data-mode="audio" aria-selected="false" aria-controls="stego-panel-audio" tabindex="-1">{{ icon('audio') }}<span>Audio</span></button>
+    <button type="button" role="tab" id="stego-tab-text" class="stego-tab" data-mode="text" aria-selected="false" aria-controls="stego-panel-text" tabindex="-1">{{ icon('text') }}<span>Text</span></button>
+  </div>
+  <div class="field stego-secret-field">
+    <label for="stego-secret">Secret message</label>
+    <textarea id="stego-secret" rows="3" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="What should stay hidden?"></textarea>
+  </div>
+  <div id="stego-panel-image" class="stego-panel" role="tabpanel" aria-labelledby="stego-tab-image">
+    <label class="stego-file-pick">{{ icon('upload') }}<span>Choose a cover PNG</span><input type="file" id="stego-image-input" class="visually-hidden" accept="image/png"></label>
+    <img id="stego-image-preview" class="stego-preview-img is-hidden" alt="Selected cover PNG">
+    <span id="stego-image-info" class="field-hint"></span>
+  </div>
+  <div id="stego-panel-audio" class="stego-panel" role="tabpanel" aria-labelledby="stego-tab-audio" hidden>
+    <div class="stego-audio-actions">
+      <button type="button" id="stego-record-btn" class="btn btn--ghost btn--small">{{ icon('mic') }}<span id="stego-record-label">Record clip</span></button>
+      <label class="btn btn--ghost btn--small stego-file-btn">{{ icon('upload') }}<span>Choose WAV</span><input type="file" id="stego-audio-input" class="visually-hidden" accept="audio/wav,audio/x-wav,.wav"></label>
+      <span id="stego-record-timer" class="field-hint" aria-live="polite"></span>
+    </div>
+    <audio id="stego-audio-preview" class="stego-preview-audio is-hidden" controls preload="metadata"></audio>
+    <span id="stego-audio-info" class="field-hint"></span>
+  </div>
+  <div id="stego-panel-text" class="stego-panel" role="tabpanel" aria-labelledby="stego-tab-text" hidden>
+    <div class="field">
+      <label for="stego-cover-text">Visible cover message</label>
+      <textarea id="stego-cover-text" rows="3" maxlength="2000" autocomplete="off" placeholder="An ordinary message your contact will see"></textarea>
+      <span id="stego-text-info" class="field-hint"></span>
+    </div>
+  </div>
+  <div id="stego-advice" class="stego-advice" role="status" aria-live="polite"></div>
+  <div class="app-dialog-footer">
+    <button type="button" id="stego-cancel-btn" class="btn btn--ghost">Cancel</button>
+    <button type="button" id="stego-send-btn" class="btn btn--primary" disabled>{{ icon('lock') }}<span id="stego-send-label">Encrypt &amp; send</span></button>
+  </div>
+</dialog>

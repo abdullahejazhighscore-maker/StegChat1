@@ -7,7 +7,10 @@ import {
 // ATTACH HOOK: image & audio attachment sender/receiver pipelines and DOM helpers.
 import {
   createAttachmentComposer, validateReceivedAttachment, createAttachmentMediaElement, trackObjectUrl, revokeTrackedUrl,
+  prepareRecordedAudio, revokeAllAttachmentUrls,
 } from "./attachments.js";
+import { startRecording, formatDuration, RecorderError, cancelAllRecordings } from "./recorder.js";
+import { createStegoDialog } from "./stego_dialog.js";
 import { loadImage, usage } from "./stego.js";
 import {
   getIdentity, saveIdentity, getContact, saveContact, hasSeenSignature, markSignatureSeen,
@@ -18,7 +21,7 @@ import { createPhonebook } from "./phonebook.js";
 import { createConversations } from "./conversations.js";
 // TEXT-STEGO HOOK: optional composer and post-decryption extraction.
 import { createTextStegoComposer } from "./text_stego_chat.js";
-import { extractText, assertEnvelopeSize } from "./text_stego.js";
+import { extractText, assertEnvelopeSize, embedText } from "./text_stego.js";
 // SCAN HOOK: carrier and text safety scanner.
 import {
   scanPng, scanWav, scanText, lsbAdvisory,
@@ -37,6 +40,9 @@ const scanConfirm = createSendConfirmation(() => updateSendButton());
 const textStego = createTextStegoComposer(() => syncComposerScan({ resetText: true }));
 // ATTACH HOOK: initialized after recipient/send helpers exist.
 let attachmentComposer = null;
+// In-chat Stego popup and live voice-note recorder (split chat only).
+let stegoDialog = null;
+let voiceRecorder = null;
 const currentUsername = element("current-username").textContent.trim().toLowerCase();
 const recipientInput = element("recipient-input");
 const messageInput = element("message-input");
@@ -240,9 +246,11 @@ document.addEventListener("visibilitychange", () => {
 
 async function cacheMessageRecord({
   peer, sender, text, isSelf, kind, hiddenSecret, scanWarnings, secretScanWarnings,
-  carrierBytes, ts, viewedAt, expiresAt,
+  carrierBytes, mediaBytes = null, ts, viewedAt, expiresAt,
 }) {
-  if (kind === "attach_image" || kind === "attach_audio") return null;
+  // Every kind, including image/voice attachments, is cached for its 5-minute
+  // post-view timer. Media bytes are encrypted with the rest of the payload under
+  // the non-extractable per-account AES-256-GCM key (no plaintext in storage).
   try {
     const saved = await saveCachedMessage(currentUsername, peer, {
       sender,
@@ -254,6 +262,7 @@ async function cacheMessageRecord({
       secretScanWarnings,
       ts,
       carrierB64: carrierBytes ? bytesToB64(carrierBytes) : null,
+      mediaB64: mediaBytes ? bytesToB64(mediaBytes) : null,
     }, {
       createdAt: ts || Date.now(),
       viewedAt,
@@ -354,6 +363,10 @@ function renderActiveThread() {
 
 function selectPeer(peer) {
   const normalized = (peer || "").trim().toLowerCase();
+  if (normalized !== activePeer) {
+    cancelVoiceRecording();
+    stegoDialog?.close();
+  }
   activePeer = normalized;
   recipientInput.value = normalized;
   if (normalized) unreadCounts.set(normalized, 0);
@@ -628,6 +641,21 @@ function updateSendButton() {
     || (textStego && !textStego.valid());
   // ATTACH HOOK: keep attachment Send button aligned with recipient/connection state.
   attachmentComposer?.syncReady(ready);
+  // Stego opens only for a selected, approved contact with a trusted key (no
+  // unresolved TOFU warning) and a live connection.
+  const stegoBtn = element("stego-open-btn");
+  if (stegoBtn) stegoBtn.disabled = !ready;
+  const recordBtn = element("voice-record-btn");
+  if (recordBtn) recordBtn.disabled = !voiceRecorder && (!activePeer || !phonebook?.isAccepted(activePeer));
+  // Close the popup only for real reasons (not transient key re-checks or
+  // reconnects): different chat, contact removed, key-change warning, keys lost.
+  if (stegoDialog?.isOpen() && !sending) {
+    const peer = stegoDialog.peer();
+    if (peer !== selectedRecipient() || !phonebook.isAccepted(peer) || changedContacts.has(peer) || !localIdentity) {
+      stegoDialog.close();
+      setStatus("Stego popup closed: the conversation changed or needs your attention.", "error");
+    }
+  }
 }
 function showAlert(title, message, actions = []) {
   element("alert-title").textContent = title;
@@ -975,6 +1003,21 @@ async function restoreCachedThreads() {
       const audioBlob = p.kind === "audio_stego" && p.carrierB64
         ? new Blob([fromB64(p.carrierB64)], { type: "audio/wav" })
         : null;
+      let attachment = null;
+      if (p.kind === "attach_image" || p.kind === "attach_audio") {
+        if (!p.mediaB64) continue;
+        try {
+          // SECURITY: re-validate cached bytes exactly like a fresh delivery
+          // before any Blob/object URL is created.
+          const validated = validateReceivedAttachment(fromB64(p.mediaB64), p.kind, {
+            maxDim: scanMaxImageDim, maxPixels: scanMaxImagePixels,
+          });
+          attachment = { blob: validated.blob, mime: validated.mime, ts: p.ts || entry.createdAt };
+        } catch {
+          void deleteCachedMessage(currentUsername, entry.recordKey).catch(() => {});
+          continue;
+        }
+      }
       appendMessage(
         entry.peer,
         p.sender || entry.peer,
@@ -984,7 +1027,7 @@ async function restoreCachedThreads() {
         p.hiddenSecret ?? null,
         audioBlob,
         p.scanWarnings || [],
-        null,
+        attachment,
         {
           stegoBlob,
           ts: p.ts || entry.createdAt,
@@ -1191,6 +1234,7 @@ async function handleIncoming(payload) {
   if (await hasSeenSignature(hash)) {
     // SECURITY: an already rendered delivery can be acknowledged again after
     // a lost acknowledgment, without decrypting or rendering it twice.
+    rememberHandled(payload.id);
     await acknowledge(payload.id);
     setStatus("Duplicate skipped: replayed message");
     return;
@@ -1248,7 +1292,7 @@ async function handleIncoming(payload) {
       maxDim: scanMaxImageDim,
       maxPixels: scanMaxImagePixels,
     });
-    attachment = { blob: validated.blob, mime: validated.mime, ts: env.ts };
+    attachment = { blob: validated.blob, mime: validated.mime, ts: env.ts, plainBytes: attachment.plainBytes };
   }
   // TEXT-STEGO HOOK: outer trust/signature/timestamp/replay/decrypt already passed.
   const hidden = env.kind === "text" ? await extractText({ text, outerEnv: env,
@@ -1281,6 +1325,7 @@ async function handleIncoming(payload) {
     scanWarnings: outerScan.codes,
     secretScanWarnings: secretScan.codes,
     carrierBytes,
+    mediaBytes: attachment?.plainBytes || null,
     ts: env.ts,
     viewedAt,
     expiresAt,
@@ -1298,11 +1343,24 @@ async function handleIncoming(payload) {
     { stegoBlob, ts: env.ts, secretScanWarnings: secretScan.codes, recordKey, viewedAt, expiresAt },
   );
   await markSignatureSeen(hash);
+  rememberHandled(payload.id);
   clearRejectedNotice(payload.id);
   if (isSplitChat && env.sender === activePeer) renderActiveThread();
   await acknowledge(payload.id);
 }
+// Delivery ids this tab already rendered (or is rendering). Queue sync skips
+// them; a rejected delivery stays visible and is retried on the next reload.
+const handledDeliveryIds = new Set();
+const inFlightDeliveryIds = new Set();
+function rememberHandled(id) {
+  if (!Number.isSafeInteger(id)) return;
+  handledDeliveryIds.add(id);
+  if (handledDeliveryIds.size > 500) handledDeliveryIds.delete(handledDeliveryIds.values().next().value);
+}
 socket.on("message", (payload) => {
+  const id = payload?.id;
+  if (Number.isSafeInteger(id) && (inFlightDeliveryIds.has(id) || rejectedDeliveries.has(id))) return;
+  if (Number.isSafeInteger(id)) inFlightDeliveryIds.add(id);
   // SECURITY: serialize deliveries so duplicates cannot race within this tab.
   incomingQueue = incomingQueue.then(async () => {
     try { await handleIncoming(payload); }
@@ -1310,8 +1368,25 @@ socket.on("message", (payload) => {
       const failure = deliveryFailure(error);
       setStatus(`Message rejected: ${failure.reason}`, "error");
       showRejectedDelivery(payload?.id, failure, payload?.sender);
+    } finally {
+      if (Number.isSafeInteger(id)) inFlightDeliveryIds.delete(id);
     }
   });
+});
+
+// Live relay only reaches sockets on the same server instance. On multi-instance
+// hosting, pull this account's queue on connect, when the tab becomes visible,
+// and periodically while visible. Duplicates are skipped by id and by the
+// anti-replay signature store, so nothing renders twice.
+const QUEUE_SYNC_INTERVAL_MS = 15000;
+function requestQueueSync() {
+  if (!socket.connected || !localIdentity || document.visibilityState !== "visible") return;
+  const skip = [...new Set([...handledDeliveryIds, ...inFlightDeliveryIds, ...rejectedDeliveries.keys()])].slice(-200);
+  socket.timeout(10000).emit("sync_pending", { skip }, () => {});
+}
+setInterval(requestQueueSync, QUEUE_SYNC_INTERVAL_MS);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") requestQueueSync();
 });
 element("chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1494,12 +1569,18 @@ async function sendAttachment(staged) {
       return false;
     }
     const viewedAt = Date.now();
+    const expiresAt = viewedAt + POST_VIEW_TTL_MS;
+    const recordKey = await cacheMessageRecord({
+      peer: recipient, sender: currentUsername, text: "", isSelf: true, kind,
+      hiddenSecret: null, scanWarnings: [], secretScanWarnings: [], carrierBytes: null,
+      mediaBytes: staged.bytes, ts: envelope.ts, viewedAt, expiresAt,
+    });
     appendMessage(recipient, currentUsername, "", true, kind, null, null, [], {
       blob: new Blob([staged.bytes], { type: staged.mime }),
       mime: staged.mime,
       ts: envelope.ts,
-    }, { viewedAt, expiresAt: viewedAt + POST_VIEW_TTL_MS });
-    setStatus(`${label} sent`, "success");
+    }, { recordKey, viewedAt, expiresAt });
+    setStatus(staged.recorded ? "Voice message sent" : `${label} sent`, "success");
     return true;
   } catch {
     setStatus(`Could not confirm sending ${label.toLowerCase()}. Check your connection before retrying.`, "error");
@@ -1516,6 +1597,281 @@ attachmentComposer = !requiresCover ? createAttachmentComposer({
   onStateChange: () => updateSendButton(),
   setStatus,
 }) : null;
+
+
+// ---------------------------------------------------------------------------
+// Unified composer: Attach menu, live voice notes, and the in-chat Stego popup.
+// ---------------------------------------------------------------------------
+async function emitEnvelope(envelope) {
+  return new Promise((resolve, reject) => {
+    socket.timeout(15000).emit("send_message", envelope, (error, response) => {
+      if (error) reject(new Error("send timed out")); else resolve(response);
+    });
+  });
+}
+
+class StegoSendError extends Error {}
+
+/** Encrypt, embed and send a draft from the Stego popup. Returns true when delivered to the queue. */
+async function sendStegoDraft(draft) {
+  if (sending) return false;
+  const recipient = draft.peer;
+  if (!recipient || recipient !== selectedRecipient() || !canSendToCurrentRecipient()) {
+    setStatus("This conversation is not ready for sending. Check the contact and connection.", "error");
+    return false;
+  }
+  const secret = draft.secret || "";
+  if (!secret.length || secret.length > 2000) {
+    setStatus("The secret must be 1–2,000 characters.", "error");
+    return false;
+  }
+  sending = true;
+  updateSendButton();
+  let coverHash = null;
+  try {
+    clearTimeout(recipientTimer);
+    // SECURITY: recheck the contact's key on every send (TOFU).
+    const keys = await checkContactKeys(recipient);
+    if (!keys || selectedRecipient() !== recipient || changedContacts.has(recipient)) return false;
+    const identity = localIdentity;
+    const params = { ownIdentity: identityKeyPairs(identity), recipientEcdhJwk: keys.ecdh_jwk,
+      sender: currentUsername, recipient, text: secret };
+    let envelope;
+    let carrierBytes = null, stegoBlob = null, audioBlob = null;
+    let selfText = secret, hiddenSecret = null;
+    if (draft.mode === "image") {
+      if (!draft.imageFile) throw new StegoSendError("Choose a cover PNG first.");
+      setStatus("Encrypting and hiding the secret in the PNG...");
+      coverHash = await sha256Hex(await draft.imageFile.arrayBuffer());
+      if (usedCovers.has(coverHash)) throw new StegoSendError("This cover PNG was already used. Choose a fresh image.");
+      const result = await encryptStego({ ...params, coverBlob: draft.imageFile, maxStegoBytes });
+      let outScan;
+      try { carrierBytes = fromB64(result.envelope.img); outScan = scanPng(carrierBytes); }
+      catch { outScan = { verdict: "blocked", codes: ["png_truncated"] }; }
+      // SECURITY: fail closed if the generated carrier fails validation.
+      if (outScan.verdict !== "clean") throw new StegoSendError(`Generated PNG failed safety check (${outScan.codes.join(", ")}).`);
+      envelope = result.envelope;
+      stegoBlob = new Blob([carrierBytes], { type: "image/png" });
+    } else if (draft.mode === "audio") {
+      if (!draft.audioBuffer) throw new StegoSendError("Record a clip or choose a WAV first.");
+      setStatus("Encrypting and hiding the secret in the audio...");
+      coverHash = await sha256Hex(new Uint8Array(draft.audioBuffer));
+      if (usedCovers.has(coverHash)) throw new StegoSendError("This audio carrier was already used. Record or choose a fresh clip.");
+      const result = await encryptAudioStego({ ...params, coverBuffer: draft.audioBuffer, maxAudioBytes });
+      let outScan;
+      try { carrierBytes = fromB64(result.envelope.audio); outScan = scanWav(carrierBytes); }
+      catch { outScan = { verdict: "blocked", codes: ["wav_bad_header"] }; }
+      if (outScan.verdict !== "clean") throw new StegoSendError(`Generated WAV failed safety check (${outScan.codes.join(", ")}).`);
+      envelope = result.envelope;
+      audioBlob = new Blob([carrierBytes], { type: "audio/wav" });
+    } else {
+      const cover = draft.coverText || "";
+      setStatus("Encrypting and hiding the secret in the cover text...");
+      // Inner encryption of the secret, then the unchanged outer text encryption.
+      const text = await embedText({ ...params, cover, secret });
+      envelope = await encryptText({ ...params, text });
+      assertEnvelopeSize(envelope, Number(chatPanel.dataset.maxTextBytes));
+      selfText = cover;
+      hiddenSecret = secret;
+    }
+    if (selectedRecipient() !== recipient || localIdentity !== identity
+      || currentRecipientKeyData !== keys || changedContacts.has(recipient)
+      || !phonebook.isAccepted(recipient)) return false;
+    // SECURITY: reserve the cover before emitting, including uncertain delivery.
+    if (coverHash) usedCovers.add(coverHash);
+    const ack = await emitEnvelope(envelope);
+    if (!ack?.ok) {
+      const reasons = new Set(["queue_full", "rate_limited", "recipient not found", "message too large",
+        "image too large", "audio too large", "unauthorized", "contact not approved", "unsafe image", "unsafe audio"]);
+      setStatus(`Not sent: ${reasons.has(ack?.error) ? ack.error : "server rejected the envelope"}`, "error");
+      return false;
+    }
+    const viewedAt = Date.now();
+    const expiresAt = viewedAt + POST_VIEW_TTL_MS;
+    const scanWarnings = scanText(selfText, { stegoCarriersExpected: false }).codes;
+    const secretScanWarnings = hiddenSecret ? scanText(hiddenSecret, { stegoCarriersExpected: false }).codes : [];
+    const recordKey = await cacheMessageRecord({
+      peer: recipient, sender: currentUsername, text: selfText, isSelf: true, kind: envelope.kind,
+      hiddenSecret, scanWarnings, secretScanWarnings, carrierBytes, ts: envelope.ts, viewedAt, expiresAt,
+    });
+    appendMessage(recipient, currentUsername, selfText, true, envelope.kind, hiddenSecret, audioBlob, scanWarnings, null,
+      { stegoBlob, ts: envelope.ts, secretScanWarnings, recordKey, viewedAt, expiresAt });
+    setStatus(`Hidden message sent (${{ image: "image", audio: "audio", text: "text" }[draft.mode]})`, "success");
+    return true;
+  } catch (error) {
+    if (error instanceof StegoSendError) setStatus(error.message, "error");
+    else if (/^(Enter a non-empty|Secret is too large|This cover contains|Hidden message exceeds)/.test(error?.message || "")) {
+      setStatus(error.message, "error");
+    } else if (error?.message === "image too large") {
+      setStatus(`The stego PNG would exceed the ${(maxStegoBytes / 1048576).toFixed(0)} MiB limit. Choose a smaller cover.`, "error");
+    } else if (error?.message === "audio too large") {
+      setStatus(`The stego WAV would exceed the ${(maxAudioBytes / 1048576).toFixed(0)} MiB limit. Use a shorter clip.`, "error");
+    } else {
+      setStatus("Could not confirm sending. Check the carrier and your connection, then retry.", "error");
+    }
+    return false;
+  } finally {
+    sending = false;
+    updateSendButton();
+  }
+}
+
+function initAttachMenu() {
+  const menuBtn = element("attach-menu-btn");
+  const menu = element("attach-menu");
+  if (!menuBtn || !menu) return;
+  const setOpen = (open) => {
+    menu.hidden = !open;
+    menuBtn.setAttribute("aria-expanded", String(open));
+    if (open) menu.querySelector('[role="menuitem"]')?.focus();
+  };
+  menuBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setOpen(menu.hidden);
+  });
+  for (const item of menu.querySelectorAll('[role="menuitem"]')) {
+    // attachments.js opens the matching file picker; close the menu first.
+    item.addEventListener("click", () => setOpen(false));
+  }
+  menu.addEventListener("keydown", (event) => {
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const index = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!menu.hidden && !menu.contains(event.target) && event.target !== menuBtn) setOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.hidden) { setOpen(false); menuBtn.focus(); }
+  });
+}
+
+const VOICE_NOTE_MAX_SECONDS = 120;
+function setVoiceUi(recording) {
+  element("voice-recorder")?.classList.toggle("is-hidden", !recording);
+  element("chat-form")?.classList.toggle("is-recording", recording);
+  const btn = element("voice-record-btn");
+  if (btn) {
+    btn.classList.toggle("is-recording", recording);
+    btn.setAttribute("aria-pressed", String(recording));
+  }
+}
+function cancelVoiceRecording() {
+  if (!voiceRecorder) return;
+  voiceRecorder.cancel();
+  voiceRecorder = null;
+  setVoiceUi(false);
+  updateSendButton();
+}
+async function finishVoiceRecording() {
+  if (!voiceRecorder) return;
+  const handle = voiceRecorder;
+  voiceRecorder = null;
+  setVoiceUi(false);
+  updateSendButton();
+  const result = handle.stop();
+  try {
+    setStatus("Preparing voice message...");
+    const prepared = await prepareRecordedAudio(result, { maxOutputBytes: maxAttachAudioBytes });
+    attachmentComposer?.stage({ ...prepared, recorded: true });
+    setStatus("Voice message ready. Listen, then send or remove it.");
+  } catch (error) {
+    setStatus(error?.message || "Could not prepare the voice message.", "error");
+  }
+}
+function initVoiceNotes() {
+  const recordBtn = element("voice-record-btn");
+  if (!recordBtn) return;
+  recordBtn.addEventListener("click", async () => {
+    if (voiceRecorder) { await finishVoiceRecording(); return; }
+    if (!activePeer) { setStatus("Choose a chat before recording.", "error"); return; }
+    recordBtn.disabled = true;
+    try {
+      voiceRecorder = await startRecording({
+        maxSeconds: VOICE_NOTE_MAX_SECONDS,
+        onTick: (seconds) => {
+          const timer = element("voice-recorder-timer");
+          if (timer) timer.textContent = formatDuration(seconds);
+        },
+        onAutoStop: () => { void finishVoiceRecording(); },
+      });
+      element("voice-recorder-timer").textContent = "0:00";
+      setVoiceUi(true);
+      setStatus("Recording... press Stop when you are done.");
+    } catch (error) {
+      setStatus(error instanceof RecorderError ? error.message : "Could not start recording.", "error");
+    } finally {
+      updateSendButton();
+    }
+  });
+  element("voice-stop-btn")?.addEventListener("click", () => { void finishVoiceRecording(); });
+  element("voice-cancel-btn")?.addEventListener("click", () => {
+    cancelVoiceRecording();
+    setStatus("Recording discarded.");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && voiceRecorder) { cancelVoiceRecording(); setStatus("Recording discarded."); }
+  });
+}
+
+function initStegoButton() {
+  const openBtn = element("stego-open-btn");
+  if (!openBtn) return;
+  stegoDialog = createStegoDialog({ onSend: sendStegoDraft });
+  openBtn.addEventListener("click", () => {
+    if (!canSendToCurrentRecipient() || !activePeer) {
+      setStatus("Select an approved contact with a verified key before hiding a message.", "error");
+      return;
+    }
+    cancelVoiceRecording();
+    stegoDialog?.open(activePeer);
+  });
+}
+
+// Panic wipe (Ctrl+Shift+X or the sidebar Wipe button, see navigation.js):
+// empty every conversation immediately. Keys, contacts, the anti-replay store
+// and the session are untouched; navigation.js then erases the encrypted cache.
+window.addEventListener("stegchat:panic", (event) => {
+  event.preventDefault(); // this page clears its own state; no reload needed
+  const peers = new Set([...threads.keys(), ...unreadCounts.keys(), ...rejectedByPeer.keys()]);
+  for (const record of liveMessages) {
+    for (const revoke of record.revokers) revoke();
+  }
+  liveMessages.length = 0;
+  threads.clear();
+  unreadCounts.clear();
+  // Rejected deliveries stay queued server-side; hide them and do not re-show
+  // them this session (a reload re-evaluates them).
+  for (const id of rejectedDeliveries.keys()) rememberHandled(id);
+  rejectedDeliveries.clear();
+  rejectedByPeer.clear();
+  revokeAllAttachmentUrls();
+  cancelAllRecordings();
+  voiceRecorder = null;
+  setVoiceUi(false);
+  stegoDialog?.wipe();
+  attachmentComposer?.clear();
+  if (!requiresCover) removeCover();
+  messageInput.value = "";
+  scanConfirm.reset();
+  for (const peer of peers) {
+    if (peer === "_general") continue;
+    phonebook.setPreview(peer, "", "");
+    phonebook.setBadge(peer, { unread: 0, rejected: 0 });
+  }
+  if (isSplitChat) renderActiveThread();
+  else messagesList?.replaceChildren();
+  safetyPopovers.closeContactPopover();
+  syncComposerScan({ resetText: true, resetCover: true });
+  setStatus("All chats cleared", "success");
+});
+
+initAttachMenu();
+initVoiceNotes();
+initStegoButton();
 
 // Browser console acceptance check: console.table(await e2ee.selfTest()).
 window.e2ee = { socket, selfTest: async (options = {}) => {

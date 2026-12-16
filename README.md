@@ -1,6 +1,6 @@
 # Secure E2EE Messenger
 
-A client-server end-to-end encrypted web messaging app for an information-security project, implemented through Steps 1–15. Supports encrypted text chat, Image (PNG), Audio (16-bit PCM WAV), and Text (zero-width) steganography, encrypted image/audio chat attachments, a WhatsApp-style two-pane per-contact `/chat` interface, interactive stego carrier previews with **Extract & Reveal Message**, on-demand safety-number popovers, and a 5-minute post-view encrypted local IndexedDB cache (wiped on logout; attachments kept memory-only).
+A client-server end-to-end encrypted web messaging app for an information-security project, implemented through Steps 1–15. Supports encrypted text chat, Image (PNG), Audio (16-bit PCM WAV), and Text (zero-width) steganography, encrypted image/audio chat attachments, a WhatsApp-style two-pane per-contact `/chat` interface, interactive stego carrier previews with **Extract & Reveal Message**, on-demand safety-number popovers, and in-chat 3-mode stego popup with a smart recommender, live voice notes, a 5-minute post-view encrypted local IndexedDB cache for every message type (wiped on logout or panic wipe), panic wipe (`Ctrl+Shift+X`) and an optional Privacy Shield.
 
 ## Run the App
 
@@ -73,17 +73,28 @@ is complete.
 ## Chat and delivery behavior
 
 - The website opens the login page directly, with a **Create an account** link.
-  Once signed in, use the collapsible sidebar to switch between **Chat** and
-  **Stego**. The sidebar remembers only its layout preference. On small screens
-  it starts collapsed; Escape closes the expanded drawer.
-- **Send with stego** opens the transport selector with all three steganography
-  transports active: **Image** (opaque PNG RGB LSBs), **Audio** (16-bit PCM WAV
-  LSBs, with upload or microphone recording and signed-envelope Local Extract),
-  and **Text** (zero-width cover/secret framing). Normal **Chat** (`/chat`) uses a
-  two-pane per-contact split interface for encrypted text, image/audio
-  attachments, and interactive stego message bubbles (showing the cover carrier +
-  download button and hiding the extracted secret behind **Extract & Reveal
-  Message**).
+  Once signed in, the minimal sidebar holds **Chats**, **Wipe**, **Settings** and
+  **Log out**. On small screens it starts collapsed; Escape closes the drawer.
+- **Composer:** in a chat, the **Attach** (paperclip) button opens a menu with
+  **Attach image** and **Attach audio**; the **microphone** button records a live
+  voice message (timer, Stop/Cancel, preview, then Send, up to 2 minutes). Voice
+  notes and uploaded audio are converted on-device to canonical 16 kHz mono
+  16-bit PCM WAV (no MediaRecorder codecs), so every browser's receiver accepts
+  them. Every microphone track stops on Stop, Cancel, chat switch, popup close,
+  panic wipe or leaving the page.
+- **In-chat Stego:** the **layers** button opens a popup with **Image** (opaque PNG
+  RGB LSBs), **Audio** (16-bit PCM WAV LSBs: record a clip or choose a WAV) and
+  **Text** (zero-width cover/secret framing). The recipient is always the open
+  conversation; the button is disabled with no chat selected, for a removed
+  contact, or while a key-change warning is unresolved. A smart recommender
+  checks the secret against the chosen carrier (PNG/WAV capacity, short
+  recordings, missing or unnatural text covers, conflicting emoji) and suggests
+  the next step, including switching mode; the secret is kept while switching
+  tabs. Close, Cancel or Escape stops recording, revokes previews and clears the
+  draft. The standalone `/stego/*` pages remain under **Settings → Local stego
+  tools** (including audio Local Extract).
+- Received stego bubbles show the carrier with a download button and keep the
+  secret behind **Extract & Reveal Message**.
 - Use **Phonebook** (inside the **Add / Requests** drawer in `/chat`, or the
   phonebook panel on stego pages) to send a request by exact username. The
   recipient must choose **Accept**; then both users become approved contacts.
@@ -103,15 +114,40 @@ is complete.
   clicked. Ask the sender to resend a message rejected while a replacement key
   was untrusted.
 - **Disappearing local cache:** the server remains 100% zero-history (`PendingMessage`
-  rows are deleted upon recipient `ack_message`). To survive page refreshes and
-  switching between `/chat` and `/stego/*`, verified text and stego messages are
-  cached locally in IndexedDB (`e2ee-chat` v3) encrypted under a non-extractable
-  per-account AES-256-GCM key with a fixed **5-minute post-view timer**
-  (starting on send for outgoing messages, on view for visible normal messages,
-  and on first reveal for stego messages). Expired entries are purged
-  automatically, **Clear chat** clears the active thread, logging out wipes the
-  entire cache and key, and `attach_image`/`attach_audio` remain strictly
-  memory-only.
+  rows are deleted upon recipient `ack_message`). To survive reloads, tab switches
+  and navigation, **every** message type (text, image and audio attachments
+  including voice notes, PNG/WAV/text stego) is cached locally in IndexedDB
+  (`e2ee-chat` v3) as AES-256-GCM ciphertext under a non-extractable per-account
+  key, with random record ids and no plaintext type, MIME or media markers, for a
+  fixed **5-minute post-view timer** (starting on send for outgoing messages, on
+  view for visible normal messages, and on first reveal for stego messages).
+  Cached attachments are re-scanned with the receiver validation gate before any
+  `blob:` URL is created after a reload. The cache is capped at 200 records and
+  64 MiB of ciphertext per account. Expired entries are purged and their URLs
+  revoked; **Clear chat** clears the active thread; logout and panic wipe erase
+  the entire cache and its key.
+  *Threat-model note:* decrypted media now sits on disk (encrypted) for up to five
+  minutes after viewing instead of only in memory. Someone who can run script in
+  this browser profile during that window can still use the non-extractable key
+  to decrypt it; panic wipe removes it immediately.
+- **Reliable delivery:** live relay only reaches sockets on the same server
+  process. On multi-instance hosting (e.g. Vercel functions) the browser also
+  pulls its own queue with the `sync_pending` socket event on connect, when the
+  tab becomes visible, and every 15 seconds while visible (rate-limited to 12 per
+  minute; the request lists already-handled ids). Queued rows are still deleted
+  only by the recipient's acknowledgement, and the anti-replay store prevents a
+  message from rendering twice.
+- **Panic wipe:** press `Ctrl+Shift+X` (works inside text fields and dialogs) or
+  tap **Wipe** twice in the sidebar. Every chat, draft, attachment preview, open
+  Stego popup and recording is cleared at once, all `blob:` URLs are revoked, and
+  the encrypted cache and its key are erased. You stay signed in; identity keys,
+  trusted contacts and the anti-replay store are kept. Deliveries still queued on
+  the server (not yet received) arrive normally afterwards.
+- **Privacy Shield:** turn on **Settings → Privacy Shield (auto-blur)** to blur the
+  whole workspace when you switch tabs or leave the window, with a click-to-show
+  overlay. Native file pickers and microphone prompts do not trigger it. Only the
+  boolean `stegchat.prefs` preference is stored. It guards against people nearby
+  seeing the screen; it does not stop screenshots or anyone who can inspect the page.
 - Private keys remain nonextractable in this browser's IndexedDB. If browser data is lost, resetting keys allows new messages; it cannot recover messages encrypted to lost keys.
 - Offline deliveries encrypted before a recipient key reset still need the old
   private key. Ask the sender to send the message again using the current

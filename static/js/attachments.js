@@ -7,7 +7,9 @@
  * - Scan raw image input bytes BEFORE calling createImageBitmap (blocks decompression bombs and bad containers).
  * - Re-encode images via Canvas and audio via Web Audio + buildCanonicalWav to drop metadata and smuggled chunks.
  * - Receiver scans decrypted bytes with scanAttachment BEFORE creating any Blob, object URL, <img>, <audio>, or download link.
- * - Decrypted attachment bytes live only in memory and are never persisted to IndexedDB/localStorage/sessionStorage.
+ * - Decrypted attachment bytes are never written to storage in plaintext. Chat may keep them for the
+ *   5-minute post-view timer only inside the AES-256-GCM encrypted IndexedDB cache (keystore.js), and
+ *   re-runs validateReceivedAttachment on them before creating any object URL after a reload.
  */
 
 import {
@@ -307,6 +309,47 @@ export async function prepareAudioAttachment(
     throw new Error(`Audio exceeds the ${maxSeconds}-second duration limit.`);
   }
 
+  return encodeCanonicalAudio(decoded, { maxOutputBytes, maxSeconds, targetRate });
+}
+
+/**
+ * Voice-note pipeline: raw microphone samples -> 16 kHz mono canonical WAV,
+ * identical in format to cleaned audio uploads (same receiver validation).
+ *
+ * @param {{ samples: Float32Array, sampleRate: number }} recording
+ */
+export async function prepareRecordedAudio(
+  { samples, sampleRate },
+  {
+    maxOutputBytes = DEFAULT_MAX_ATTACH_AUDIO_BYTES,
+    maxSeconds = ATTACH_AUDIO_MAX_SECONDS,
+    targetRate = ATTACH_AUDIO_RATE,
+  } = {}
+) {
+  if (!(samples instanceof Float32Array) || samples.length === 0 || !(sampleRate > 0)) {
+    throw new Error("The recording is empty. Record again.");
+  }
+  if (samples.length / sampleRate < 0.3) {
+    throw new Error("The recording is too short. Hold Record a little longer.");
+  }
+  let buffer;
+  try {
+    buffer = new AudioBuffer({ length: samples.length, numberOfChannels: 1, sampleRate });
+    buffer.copyToChannel(samples, 0);
+  } catch {
+    throw new Error("Could not process the recording in this browser.");
+  }
+  return encodeCanonicalAudio(buffer, { maxOutputBytes, maxSeconds, targetRate });
+}
+
+async function encodeCanonicalAudio(decoded, { maxOutputBytes, maxSeconds, targetRate }) {
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (typeof OfflineCtx !== "function") {
+    throw new Error("Web Audio API is unavailable in this browser.");
+  }
+  if (decoded.duration > maxSeconds + 0.5) {
+    throw new Error(`Audio exceeds the ${maxSeconds}-second duration limit.`);
+  }
   const maxFrames = maxSeconds * targetRate;
   const frameCount = Math.min(maxFrames, Math.max(1, Math.round(decoded.duration * targetRate)));
 
@@ -327,7 +370,8 @@ export async function prepareAudioAttachment(
   const pcm = float32ToInt16Pcm(rendered.getChannelData(0));
   const wavBytes = buildCanonicalWav(pcm, targetRate);
   if (wavBytes.byteLength > maxOutputBytes) {
-    throw new Error("Cleaned audio exceeds the 4 MiB attachment limit.");
+    const seconds = Math.floor((maxOutputBytes - 44) / (2 * targetRate));
+    throw new Error(`Cleaned audio exceeds the ${(maxOutputBytes / 1048576).toFixed(0)} MiB attachment limit (about ${seconds} seconds).`);
   }
 
   // SECURITY: self-test the generated canonical WAV with scanWav before preview or send.
@@ -514,6 +558,31 @@ export function createAttachmentComposer({ chatPanel, onSendAttachment, onStateC
     onStateChange();
   };
 
+  function showStaged(prepared, isAudio) {
+    staged = prepared;
+    previewUrl = trackObjectUrl(prepared.blob);
+    if (isAudio && previewAudio) {
+      previewAudio.autoplay = false;
+      previewAudio.src = previewUrl;
+      previewAudio.classList.remove("is-hidden");
+      if (previewTitle) previewTitle.textContent = prepared.recorded ? "Voice message ready to send" : "Cleaned audio ready to send";
+      if (previewInfo) {
+        previewInfo.textContent = `WAV • 16 kHz mono • ${prepared.duration.toFixed(1)} s • ${(prepared.bytes.byteLength / 1024).toFixed(1)} KB`;
+      }
+      if (sendAttachLabel) sendAttachLabel.textContent = prepared.recorded ? "Send voice message" : "Send audio";
+    } else {
+      previewImg.src = previewUrl;
+      previewImg.classList.remove("is-hidden");
+      if (previewTitle) previewTitle.textContent = "Cleaned image ready to send";
+      if (previewInfo) {
+        const formatLabel = prepared.mime === "image/png" ? "PNG" : "JPEG";
+        previewInfo.textContent = `${formatLabel} • ${prepared.width}×${prepared.height} • ${(prepared.bytes.byteLength / 1024).toFixed(1)} KB (metadata stripped)`;
+      }
+      if (sendAttachLabel) sendAttachLabel.textContent = "Send image";
+    }
+    previewBox.classList.remove("is-hidden");
+  }
+
   async function handlePickedFile(kind, file, inputEl) {
     if (!file) {
       clearPreview();
@@ -549,30 +618,8 @@ export function createAttachmentComposer({ chatPanel, onSendAttachment, onStateC
             maxPixels,
           });
       if (requestId !== requestCounter) return;
-      staged = prepared;
-      previewUrl = trackObjectUrl(prepared.blob);
-      if (isAudio && previewAudio) {
-        previewAudio.autoplay = false;
-        previewAudio.src = previewUrl;
-        previewAudio.classList.remove("is-hidden");
-        if (previewTitle) previewTitle.textContent = "Cleaned audio ready to send";
-        if (previewInfo) {
-          previewInfo.textContent = `WAV • 16 kHz mono • ${prepared.duration.toFixed(1)} s • ${(prepared.bytes.byteLength / 1024).toFixed(1)} KB`;
-        }
-        if (sendAttachLabel) sendAttachLabel.textContent = "Send audio";
-        setStatus("Audio cleaned and ready to send.");
-      } else {
-        previewImg.src = previewUrl;
-        previewImg.classList.remove("is-hidden");
-        if (previewTitle) previewTitle.textContent = "Cleaned image ready to send";
-        if (previewInfo) {
-          const formatLabel = prepared.mime === "image/png" ? "PNG" : "JPEG";
-          previewInfo.textContent = `${formatLabel} • ${prepared.width}×${prepared.height} • ${(prepared.bytes.byteLength / 1024).toFixed(1)} KB (metadata stripped)`;
-        }
-        if (sendAttachLabel) sendAttachLabel.textContent = "Send image";
-        setStatus("Image cleaned and ready to send.");
-      }
-      previewBox.classList.remove("is-hidden");
+      showStaged(prepared, isAudio);
+      setStatus(isAudio ? "Audio cleaned and ready to send." : "Image cleaned and ready to send.");
     } catch (error) {
       if (requestId !== requestCounter) return;
       staged = null;
@@ -591,7 +638,10 @@ export function createAttachmentComposer({ chatPanel, onSendAttachment, onStateC
   }
 
   attachImageBtn.addEventListener("click", () => {
-    if (!loading) attachImageInput.click();
+    if (!loading) {
+      window.dispatchEvent(new CustomEvent("stegchat:native-prompt"));
+      attachImageInput.click();
+    }
   });
   attachImageInput.addEventListener("change", () => {
     void handlePickedFile("attach_image", attachImageInput.files?.[0], attachImageInput);
@@ -599,7 +649,10 @@ export function createAttachmentComposer({ chatPanel, onSendAttachment, onStateC
 
   if (attachAudioBtn && attachAudioInput) {
     attachAudioBtn.addEventListener("click", () => {
-      if (!loading) attachAudioInput.click();
+      if (!loading) {
+        window.dispatchEvent(new CustomEvent("stegchat:native-prompt"));
+        attachAudioInput.click();
+      }
     });
     attachAudioInput.addEventListener("change", () => {
       void handlePickedFile("attach_audio", attachAudioInput.files?.[0], attachAudioInput);
@@ -635,6 +688,12 @@ export function createAttachmentComposer({ chatPanel, onSendAttachment, onStateC
       if (attachAudioBtn) attachAudioBtn.disabled = loading;
     },
     clear: clearPreview,
+    /** Stage an already-prepared attachment (e.g. a recorded voice note) for preview and send. */
+    stage(prepared) {
+      clearPreview();
+      showStaged(prepared, prepared.kind === "attach_audio");
+      onStateChange();
+    },
   };
 }
 

@@ -222,12 +222,12 @@ try {
   const identityReady = "window.e2ee?.socket.connected && /^[0-9A-F]{4} /.test(document.getElementById('my-fingerprint').textContent)";
   await wait(alice, identityReady); await wait(bob, identityReady);
   check("two isolated browser sessions load trusted HTTPS with Web Crypto", await evaluate(alice, "isSecureContext && !!crypto.subtle"));
-  check('sidebar exposes Chat and Stego with the encrypted-send shortcut', await evaluate(alice,
-    "!!document.querySelector('.sidebar a[href=\"/chat\"]') && !!document.querySelector('.sidebar a[href=\"/stego\"]') && !!document.querySelector('.stego-send-link[href=\"/stego\"]')"));
+  check('minimal sidebar exposes Messages only; stego lives in the chat composer and Settings', await evaluate(alice,
+    "!!document.querySelector('.sidebar a[href=\"/chat\"]') && !document.querySelector('.sidebar a[href^=\"/stego\"]') && !!document.getElementById('stego-open-btn') && !!document.querySelector('#settings-dialog a[href=\"/stego\"]')"));
   await captureUi('chat-desktop', alice);
   await evaluate(alice,"document.getElementById('sidebar-toggle').click()");
   check('sidebar collapses with accessible state and remains navigable', await evaluate(alice,
-    "document.getElementById('workspace').dataset.sidebarCollapsed==='true' && document.getElementById('sidebar-toggle').getAttribute('aria-expanded')==='false' && document.querySelector('.sidebar a[href=\"/stego\"]').getBoundingClientRect().width>0"));
+    "document.getElementById('workspace').dataset.sidebarCollapsed==='true' && document.getElementById('sidebar-toggle').getAttribute('aria-expanded')==='false' && document.querySelector('.sidebar a[href=\"/chat\"]').getBoundingClientRect().width>0"));
   await evaluate(alice,"document.getElementById('sidebar-toggle').click()");
   check("connections use WSS", [alice, bob].every((p) => p.urls.some((url) => url.startsWith(`wss://localhost:${port}/`))));
   check("first initialization uploads exactly once per account", [alice, bob].every((p) => p.uploads.filter((m) => m === "POST").length === 1));
@@ -506,7 +506,7 @@ try {
 
   // Step 10: encrypted PNG through the actual chat controls and pending queue.
   const chatFingerprintBeforeNavigation=await evaluate(alice,"document.getElementById('my-fingerprint').textContent");
-  await evaluate(alice,"document.querySelector('.stego-send-link').click()");
+  await navigate(alice,'/stego');
   await wait(alice,"location.pathname==='/stego' && !!document.querySelector('.transport-card')");
   check('stego button offers exactly image, audio and text transports', await evaluate(alice,
     "Array.from(document.querySelectorAll('.transport-card')).map(a=>a.getAttribute('href')).join(',')==='/stego/image,/stego/audio,/stego/text'"));

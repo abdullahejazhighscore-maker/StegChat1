@@ -54,7 +54,6 @@
           </div>
         </div>
         <div class="conversation-pane-actions">
-          <a class="btn btn--ghost btn--small stego-send-link" href="{{ url_for('stego') }}" title="Hide a message in an image, audio or text">{{ icon('layers') }} <span>Hide in a file</span></a>
           <button type="button" id="clear-chat-btn" class="btn btn--ghost btn--small" disabled>Clear chat</button>
         </div>
       </div>
@@ -80,15 +79,36 @@
             </div>
           </div>
         </div>
+        <div id="voice-recorder" class="voice-recorder is-hidden" role="status" aria-live="polite">
+          <span class="voice-recorder-dot" aria-hidden="true"></span>
+          <strong>Recording</strong>
+          <span id="voice-recorder-timer" class="voice-recorder-timer">0:00</span>
+          <span class="field-hint">up to 2:00</span>
+          <span class="voice-recorder-actions">
+            <button type="button" id="voice-cancel-btn" class="btn btn--ghost btn--small">Cancel</button>
+            <button type="button" id="voice-stop-btn" class="btn btn--primary btn--small">Stop</button>
+          </span>
+        </div>
         <form id="chat-form" class="chat-form" novalidate>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="file" id="attach-image-input" class="is-hidden" accept="image/png,image/jpeg"><button type="button" id="attach-image-btn" class="btn btn--ghost attach-btn" title="Attach PNG or JPEG image" aria-label="Attach image">{{ icon('paperclip') }}</button><input type="file" id="attach-audio-input" class="is-hidden" accept="audio/*"><button type="button" id="attach-audio-btn" class="btn btn--ghost attach-btn" title="Attach audio clip" aria-label="Attach audio">{{ icon('audio') }}</button><label class="visually-hidden" for="message-input">Your message</label><input type="text" id="message-input" class="message-input" placeholder="Message" maxlength="2000" autocomplete="off" required>
+          <div class="attach-menu-wrap">
+            <button type="button" id="attach-menu-btn" class="btn btn--ghost attach-btn" title="Attach" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">{{ icon('paperclip') }}</button>
+            <div id="attach-menu" class="attach-menu" role="menu" aria-label="Attach" hidden>
+              <button type="button" id="attach-image-btn" class="attach-menu-item" role="menuitem" title="Attach PNG or JPEG image" aria-label="Attach image">{{ icon('image') }}<span>Attach image</span></button>
+              <button type="button" id="attach-audio-btn" class="attach-menu-item" role="menuitem" title="Attach audio clip" aria-label="Attach audio">{{ icon('audio') }}<span>Attach audio</span></button>
+            </div>
+          </div>
+          <input type="file" id="attach-image-input" class="is-hidden" accept="image/png,image/jpeg"><input type="file" id="attach-audio-input" class="is-hidden" accept="audio/*">
+          <button type="button" id="stego-open-btn" class="btn btn--ghost attach-btn stego-open-btn" title="Hide a message (image, audio or text)" aria-label="Hide a message" aria-haspopup="dialog" aria-controls="stego-dialog" disabled>{{ icon('layers') }}</button>
+          <label class="visually-hidden" for="message-input">Your message</label><input type="text" id="message-input" class="message-input" placeholder="Message" maxlength="2000" autocomplete="off" required>
+          <button type="button" id="voice-record-btn" class="btn btn--ghost attach-btn voice-record-btn" title="Record a voice message" aria-label="Record a voice message" aria-pressed="false" disabled>{{ icon('mic') }}</button>
           <button type="submit" id="send-btn" class="btn btn--primary send-icon" disabled aria-label="Send">{{ icon('send') }}</button>
         </form>
         <div id="chat-status" class="chat-status" role="status" aria-live="polite"></div>
       </div>
     </div>
   </div>
+  {% include "_stego_dialog.html" %}
   {% else %}
   {% include "_phonebook.html" %}
   <div class="recipient-bar">

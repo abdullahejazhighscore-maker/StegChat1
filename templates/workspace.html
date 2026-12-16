@@ -11,14 +11,15 @@
       <a class="app-brand" href="{{ url_for('auth.chat_placeholder') }}" aria-label="StegChat home">{{ icon('brand') }}<span class="visually-hidden">StegChat</span></a>
       <button id="sidebar-toggle" class="icon-button" type="button" aria-label="Collapse sidebar" aria-controls="sidebar-navigation" aria-expanded="true">{{ icon('sidebar') }}</button>
     </div>
-    <nav class="sidebar-navigation" id="sidebar-navigation" aria-label="Chat and steganography">
-      <a class="sidebar-link{% if request.path == '/chat' %} is-active{% endif %}" href="{{ url_for('auth.chat_placeholder') }}"{% if request.path == '/chat' %} aria-current="page"{% endif %} title="Chats">{{ icon('chat') }}<span class="sidebar-label">Chats</span></a>
-      <a class="sidebar-link{% if request.path.startswith('/stego') %} is-active{% endif %}" href="{{ url_for('stego') }}"{% if request.path.startswith('/stego') %} aria-current="page"{% endif %} title="Hide a message">{{ icon('layers') }}<span class="sidebar-label">Hide</span></a>
+    <nav class="sidebar-navigation" id="sidebar-navigation" aria-label="Messages">
+      <a class="sidebar-link{% if request.path == '/chat' %} is-active{% endif %}" href="{{ url_for('auth.chat_placeholder') }}"{% if request.path == '/chat' %} aria-current="page"{% endif %} title="Messages">{{ icon('chat') }}<span class="sidebar-label">Chats</span></a>
       {% if config.STEGO_LAB %}
       <a class="sidebar-link sidebar-lab-link" href="{{ url_for('stego_lab') }}" title="Local stego lab">{{ icon('flask') }}<span class="sidebar-label">Local lab</span></a>
       {% endif %}
     </nav>
     <div class="sidebar-bottom">
+      <button type="button" id="panic-wipe-btn" class="sidebar-link sidebar-panic" title="Panic wipe: empty all chats (Ctrl+Shift+X)" aria-label="Panic wipe: empty all chats">{{ icon('wipe') }}<span class="sidebar-label" id="panic-wipe-label">Wipe</span></button>
+      <button type="button" id="settings-open-btn" class="sidebar-link" title="Settings" aria-haspopup="dialog" aria-controls="settings-dialog">{{ icon('settings') }}<span class="sidebar-label">Settings</span></button>
       <div class="sidebar-account" title="{{ current_user.username }}"><span class="account-avatar" aria-hidden="true">{{ current_user.username[:1]|upper }}</span><span class="visually-hidden">Signed in as {{ current_user.username }}</span></div>
       <form id="logout-form" method="post" action="{{ url_for('auth.logout') }}" data-username="{{ current_user.username }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -30,6 +31,37 @@
     {% block workspace_content %}{% endblock %}
   </div>
 </div>
+<div id="panic-toast" class="panic-toast" role="status" aria-live="assertive" hidden></div>
+<dialog id="settings-dialog" class="app-dialog settings-dialog" aria-labelledby="settings-title">
+  <div class="app-dialog-header">
+    <h2 id="settings-title">Settings</h2>
+    <button type="button" id="settings-close-btn" class="icon-button" aria-label="Close settings">{{ icon('close') }}</button>
+  </div>
+  <section class="settings-section" aria-labelledby="settings-privacy-heading">
+    <h3 id="settings-privacy-heading">Privacy</h3>
+    <label class="settings-toggle" for="privacy-shield-toggle">
+      <input type="checkbox" id="privacy-shield-toggle" role="switch">
+      <span class="settings-toggle-text">
+        <strong>Privacy Shield (auto-blur)</strong>
+        <span class="field-hint">Blur your chats when you switch tabs or leave this window, then click to show them again. Turn it off to keep two windows side by side. It hides the screen from people nearby; it does not stop screenshots.</span>
+      </span>
+    </label>
+    <p class="settings-note">{{ icon('wipe') }}<span><strong>Panic wipe:</strong> press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd>, or tap <strong>Wipe</strong> twice in the sidebar, to empty every chat instantly. You stay signed in, and your keys and contacts are kept.</span></p>
+  </section>
+  <section class="settings-section" aria-labelledby="settings-tools-heading">
+    <h3 id="settings-tools-heading">Local stego tools</h3>
+    <p class="field-hint">Send hidden messages with the Stego button inside any chat. These pages remain for extracting carriers you saved and for offline practice.</p>
+    <ul class="settings-links">
+      <li><a href="{{ url_for('stego') }}">Carrier recommender</a></li>
+      <li><a href="{{ url_for('stego_image') }}">Image (PNG) page</a></li>
+      <li><a href="{{ url_for('stego_audio') }}">Audio (WAV) page &amp; local extract</a></li>
+      <li><a href="{{ url_for('stego_text') }}">Text page</a></li>
+    </ul>
+  </section>
+</dialog>
+<dialog id="privacy-shield" class="privacy-shield" aria-label="Privacy shield">
+  <button type="button" id="privacy-shield-reveal" class="btn btn--primary privacy-shield-reveal">{{ icon('shield') }}<span>Click to show your chats</span></button>
+</dialog>
 {% endblock %}
 {% block scripts %}
 <script type="module" src="{{ url_for('static', filename='js/navigation.js') }}"></script>

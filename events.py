@@ -223,14 +223,57 @@ def handle_connect() -> bool | None:
         user_id = current_user.id
         join_room(f"user:{user_id}")
         _connected_users.setdefault(user_id, set()).add(request.sid)
-        # SECURITY: recheck current approval even for messages queued earlier.
-        queued = PendingMessage.query.filter(
-            PendingMessage.recipient_id == user_id,
-            PendingMessage.sender_id.in_(approved_peer_ids(user_id))).order_by(
-            PendingMessage.created_at, PendingMessage.id).limit(200).all()
-        for message in queued:
+        for message in _queued_for(user_id):
             emit("message", message.envelope(), to=request.sid)
     return None
+
+
+def _queued_for(user_id: int, skip_ids: frozenset[int] = frozenset()) -> list[PendingMessage]:
+    """Pending deliveries for this recipient from currently approved contacts.
+
+    SECURITY: recheck current approval even for messages queued earlier.
+    """
+    query = PendingMessage.query.filter(
+        PendingMessage.recipient_id == user_id,
+        PendingMessage.sender_id.in_(approved_peer_ids(user_id)))
+    if skip_ids:
+        query = query.filter(PendingMessage.id.notin_(skip_ids))
+    return query.order_by(PendingMessage.created_at, PendingMessage.id).limit(200).all()
+
+
+_MAX_SYNC_SKIP_IDS = 200
+
+
+def handle_sync_pending(data: Any = None) -> dict[str, Any]:
+    """Re-send this account's queued deliveries to the requesting socket only.
+
+    Live relay reaches only sockets attached to the same server process. On
+    multi-instance hosting (for example serverless functions) the recipient can
+    be connected elsewhere, so clients periodically pull their own queue. Rows
+    stay queued until the recipient acknowledges them, exactly as on connect.
+
+    Payload: optional {"skip": [delivery ids already handled by this tab]}.
+    """
+    if not current_user.is_authenticated:
+        return {"ok": False, "error": "unauthorized"}
+    skip: frozenset[int] = frozenset()
+    if data is not None:
+        if not isinstance(data, dict) or set(data) - {"skip"}:
+            return {"ok": False, "error": "invalid request"}
+        raw = data.get("skip", [])
+        if (not isinstance(raw, list) or len(raw) > _MAX_SYNC_SKIP_IDS
+                or any(type(item) is not int or not 0 < item <= 9_007_199_254_740_991 for item in raw)):
+            return {"ok": False, "error": "invalid request"}
+        skip = frozenset(raw)
+    if not _send_rate_allowed(current_user.id, "socket_sync_rates", 12):
+        return {"ok": False, "error": "rate_limited"}
+    with _connections_lock:
+        if request.sid not in _connected_users.get(current_user.id, set()):
+            return {"ok": False, "error": "unauthorized"}
+        queued = _queued_for(current_user.id, skip)
+        for message in queued:
+            emit("message", message.envelope(), to=request.sid)
+    return {"ok": True, "count": len(queued)}
 
 
 def handle_disconnect(reason: str | None = None) -> None:
@@ -340,8 +383,10 @@ def handle_send_message(data: Any) -> dict[str, Any]:
             # Return a generic failure without printing the exception/payload.
             db.session.rollback()
             return reject_message("storage unavailable")
-        if _connected_users.get(recipient.id):
-            emit("message", {"id": delivery_id, **envelope}, to=f"user:{recipient.id}")
+        # Emit to the recipient's room even if this process has not seen their
+        # socket: an empty room is a no-op, and with a shared message queue the
+        # room spans server instances. Clients also pull via sync_pending.
+        emit("message", {"id": delivery_id, **envelope}, to=f"user:{recipient.id}")
 
     return {"ok": True, "id": delivery_id}
 
@@ -370,6 +415,7 @@ def register_handlers() -> None:
     socketio.on_event("disconnect", handle_disconnect)
     socketio.on_event("send_message", handle_send_message)
     socketio.on_event("ack_message", handle_ack_message)
+    socketio.on_event("sync_pending", handle_sync_pending)
 
     @socketio.on_error_default
     def handle_socket_error(error):

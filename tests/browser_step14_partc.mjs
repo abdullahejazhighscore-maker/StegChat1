@@ -246,10 +246,11 @@ try {
   await evaluate(bob, "document.querySelector('.phonebook-entry[data-username=\"alice\"] button').click()");
   await wait(alice, "!!document.querySelector('.phonebook-entry[data-username=\"bob\"][data-status=\"accepted\"]')");
 
-  await evaluate(alice, `{
-    document.getElementById('recipient-input').value = 'bob';
-    document.getElementById('recipient-input').dispatchEvent(new Event('input'));
-  }`);
+  // Split chat: open each other's conversation from the contact list.
+  await wait(alice, "!!document.querySelector('.contact-row[data-username=\"bob\"] .contact-select-btn')");
+  await evaluate(alice, "document.querySelector('.contact-row[data-username=\"bob\"] .contact-select-btn').click()");
+  await wait(bob, "!!document.querySelector('.contact-row[data-username=\"alice\"] .contact-select-btn')");
+  await evaluate(bob, "document.querySelector('.contact-row[data-username=\"alice\"] .contact-select-btn').click()");
   await wait(alice, "!document.getElementById('contact-security-bar').classList.contains('is-hidden')");
 
   // --- C1 & C2: selfTest + kind binding in browser Web Crypto ---
@@ -623,9 +624,17 @@ try {
   await evaluate(bob, "document.querySelectorAll('.rejected-delivery button').forEach(b => b.click())");
   await wait(bob, "document.querySelectorAll('.rejected-delivery').length === 0");
 
-  // --- C13: No decrypted bytes or blob URLs in localStorage, sessionStorage, or IndexedDB ---
+  // --- C13: No plaintext attachment bytes or blob URLs in localStorage, sessionStorage, or IndexedDB ---
+  // Attachments are cached for the 5-minute post-view timer only as AES-256-GCM
+  // ciphertext (kind, MIME and bytes inside the encrypted payload), so no
+  // plaintext marker may appear in any store. localStorage may hold only the
+  // non-sensitive UI preference keys below.
   const c13Ok = await evaluate(bob, `(async () => {
-    if (localStorage.length > 0 || sessionStorage.length > 0) return false;
+    const allowedLocalKeys = new Set(['stegchat.prefs', 'stegchat.sidebar.collapsed']);
+    for (let i = 0; i < localStorage.length; i++) {
+      if (!allowedLocalKeys.has(localStorage.key(i))) return false;
+    }
+    if (sessionStorage.length > 0) return false;
     const db = await new Promise((resolve, reject) => {
       const req = indexedDB.open('e2ee-chat');
       req.onsuccess = () => resolve(req.result);
@@ -643,7 +652,7 @@ try {
     db.close();
     return dump.every(d => !d.json.includes('blob:') && !d.json.includes('data:image') && !d.json.includes('attach_image'));
   })()`);
-  check("C13: Decrypted attachment bytes not persisted in IndexedDB, localStorage, or sessionStorage", c13Ok);
+  check("C13: No plaintext attachment bytes or blob URLs in IndexedDB, localStorage, or sessionStorage", c13Ok);
 
   // --- C14: Text message untouched + Stego image still works ---
   await evaluate(alice, `(() => {

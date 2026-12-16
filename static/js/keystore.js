@@ -2,7 +2,9 @@
 const DB_NAME = "e2ee-chat";
 const DB_VERSION = 3;
 export const POST_VIEW_TTL_MS = 5 * 60 * 1000;
-const MAX_CACHED_MESSAGES = 50;
+const MAX_CACHED_MESSAGES = 200;
+// Encrypted media (images/voice notes) is cached too; cap total ciphertext per account.
+export const MAX_CACHED_BYTES = 64 * 1024 * 1024;
 let dbPromise = null;
 const cacheKeyPromises = new Map();
 const utf8Encoder = new TextEncoder();
@@ -173,12 +175,16 @@ export async function saveCachedMessage(
     const req = store.index("owner").getAll(IDBKeyRange.only(owner));
     req.onsuccess = () => {
       const all = req.result || [];
-      if (all.length > MAX_CACHED_MESSAGES) {
-        all.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-        const excess = all.length - MAX_CACHED_MESSAGES;
-        for (let i = 0; i < excess; i++) {
-          if (all[i].recordKey !== recordKey) store.delete(all[i].recordKey);
-        }
+      // Bound both record count and encrypted bytes (media records can be MiB-sized).
+      all.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      let count = all.length;
+      let bytes = all.reduce((sum, r) => sum + (r.ct?.byteLength || 0), 0);
+      for (const r of all) {
+        if (count <= MAX_CACHED_MESSAGES && bytes <= MAX_CACHED_BYTES) break;
+        if (r.recordKey === recordKey) continue;
+        store.delete(r.recordKey);
+        count -= 1;
+        bytes -= r.ct?.byteLength || 0;
       }
     };
   });
