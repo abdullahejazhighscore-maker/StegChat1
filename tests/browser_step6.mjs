@@ -210,8 +210,8 @@ try {
   }
   const entry = await page();
   await navigate(entry, '/');
-  check('website entry opens login with a registration link and local messaging illustration', await evaluate(entry,
-    "location.pathname==='/login' && !!document.querySelector('a[href=\"/register\"]') && document.querySelector('.auth-illustration').naturalWidth>0"));
+  check('website entry opens login with a registration link and the padlock artwork', await evaluate(entry,
+    "location.pathname==='/login' && !!document.querySelector('a[href=\"/register\"]') && getComputedStyle(document.querySelector('.auth-story')).backgroundImage.includes('login-lock.avif')"));
   await captureUi('login-desktop', entry);
   await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }, entry.id);
   check('login fits a mobile viewport without horizontal overflow', await evaluate(entry,

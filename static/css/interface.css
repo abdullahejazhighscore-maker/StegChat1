@@ -72,7 +72,9 @@
 .identity-label { display: none; }
 .username-label { display: block; }
 
-.conversation-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chat); }
+/* Chat wallpaper: one seamless 800px tile drawn at 400px for sharp retina rendering. */
+.conversation-pane, .image-messages-list { background: var(--chat) url("../images/chat-wallpaper.webp") 0 0 / 400px 400px repeat; }
+.conversation-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .conversation-pane-header { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 16px; background: var(--white); border-bottom: 1px solid var(--line); }
 .conversation-peer-meta { display: flex; flex: 1; flex-direction: column; align-items: flex-start; min-width: 0; }
 .conversation-pane-actions { display: flex; gap: 8px; }
@@ -92,7 +94,7 @@
 .messages-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; padding: 16px; }
 .split-messages-list { flex: 1; min-height: 0; padding: 16px clamp(12px, 5%, 64px); }
 .split-messages-list > :first-child { margin-top: auto; }
-.messages-empty { margin: auto; max-width: 320px; text-align: center; color: var(--muted); }
+.messages-empty { margin: auto; max-width: 340px; padding: 16px 20px; border-radius: 10px; background: rgb(255 255 255 / .88); text-align: center; color: var(--muted); }
 .split-messages-list > .messages-empty { margin-bottom: auto; }
 .messages-empty h2 { color: var(--ink); }
 .messages-empty > .ui-icon { display: none; }
@@ -183,7 +185,7 @@
 #selected-cover-preview { max-width: 100%; max-height: 320px; }
 .delivery-heading { margin: 32px 0 8px; }
 .delivery-heading h2 { margin: 0; }
-.image-messages-list { min-height: 160px; max-height: 480px; border-radius: var(--r); background: var(--chat); }
+.image-messages-list { min-height: 160px; max-height: 480px; border-radius: var(--r); }
 .conversation-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
 .conversation-tab { display: inline-flex; gap: 8px; align-items: center; padding: 6px 12px; border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer; }
 .conversation-tab--active { border-color: var(--accent); font-weight: 600; }
@@ -210,10 +212,13 @@
 /* Sign in */
 .auth-main { margin: 0; }
 .auth-layout { display: grid; grid-template-columns: 1fr 1fr; min-height: 100vh; }
-.auth-story { display: flex; flex-direction: column; gap: 48px; padding: 32px clamp(24px, 5vw, 72px); background: var(--chat); border-right: 1px solid var(--line); }
-.auth-story-content { margin: auto 0; max-width: 400px; }
-.auth-story-content p { color: var(--muted); }
-.auth-illustration { max-width: 100%; height: auto; margin-top: 32px; }
+/* Login art: the padlock fills the panel; a top shade keeps the copy readable. */
+.auth-story { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 40px; padding: 32px clamp(24px, 5vw, 72px); background: #1d3a30 url("../images/login-lock.avif") center bottom / cover no-repeat; color: #fff; }
+.auth-story::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(13 29 22 / .92) 0%, rgb(13 29 22 / .78) 22%, rgb(13 29 22 / .3) 38%, rgb(13 29 22 / 0) 50%); }
+.auth-story .app-brand, .auth-story .app-brand > .ui-icon { color: #fff; }
+.auth-story-content { max-width: 420px; }
+.auth-story-content h1 { font-size: 26px; }
+.auth-story-content p { color: rgb(255 255 255 / .85); }
 .auth-form-side { display: grid; place-items: center; padding: 32px 24px; background: var(--white); }
 .auth-form-card { width: min(340px, 100%); }
 .auth-intro { color: var(--muted); margin-bottom: 24px; }
@@ -238,7 +243,8 @@
   .conversation-composer { padding: 8px; }
   .image-composer-grid { grid-template-columns: minmax(0, 1fr); }
   .auth-layout { grid-template-columns: 1fr; }
-  .auth-story { gap: 16px; padding: 24px; border-right: 0; }
-  .auth-illustration { display: none; }
+  .auth-story { gap: 16px; min-height: 320px; padding: 24px; background-position: center 58%; }
+  .auth-story::before { background: linear-gradient(180deg, rgb(13 29 22 / .9) 0%, rgb(13 29 22 / .72) 50%, rgb(13 29 22 / .25) 100%); }
+  .auth-story-content h1 { font-size: var(--title); }
   input:not([type="checkbox"]):not([type="file"]):not([type="submit"]), textarea, select { font-size: 16px; }
 }

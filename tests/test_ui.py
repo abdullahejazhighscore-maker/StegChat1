@@ -11,7 +11,11 @@ def test_entry_opens_login_with_registration_link(app):
     page = client.get("/", base_url=BASE, follow_redirects=True)
     assert page.status_code == 200 and 'action="/login"' in page.text
     assert 'href="/register"' in page.text
-    assert "private-messaging.svg" in page.text
+    assert 'class="auth-story"' in page.text
+    css = client.get("/static/css/interface.css", base_url=BASE)
+    assert "login-lock.avif" in css.text and "chat-wallpaper.webp" in css.text
+    for image in ("login-lock.avif", "chat-wallpaper.webp"):
+        assert client.get(f"/static/images/{image}", base_url=BASE).status_code == 200
     assert login(app).get("/", base_url=BASE, follow_redirects=True).status_code == 200
 
 
