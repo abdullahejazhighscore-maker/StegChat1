@@ -4,18 +4,14 @@
 {% block workspace_content %}
 <a class="back-link" href="{{ url_for('stego') }}">{{ icon('back') }} Choose another transport</a>
 <header class="workspace-heading">
-  <div>
-    <span class="eyebrow">AUDIO STEGANOGRAPHY</span>
-    <h1>A message between the sounds<span class="brand-dot">.</span></h1>
-    <p class="muted">Hide an encrypted secret inside a 16-bit PCM WAV carrier or extract from a received audio file.</p>
-  </div>
-  <span class="privacy-pill">{{ icon('shield') }} End-to-end encrypted</span>
+  <h1>Hide in audio</h1>
+  <p class="muted">Put an encrypted message inside a WAV file, or read one you received.</p>
 </header>
 
 <section class="panel chat-panel audio-composer" data-max-audio-bytes="{{ config.MAX_AUDIO_STEGO_BYTES }}" data-max-stego-bytes="{{ config.MAX_STEGO_BYTES }}" data-max-attach-image-bytes="{{ config.MAX_ATTACH_IMAGE_BYTES }}" data-max-attach-audio-bytes="{{ config.MAX_ATTACH_AUDIO_BYTES }}" data-scan-max-image-dim="{{ config.SCAN_MAX_IMAGE_DIM }}" data-scan-max-image-pixels="{{ config.SCAN_MAX_IMAGE_PIXELS }}">
   <div class="chat-header">
     <div class="user-meta">
-      <div><span class="muted">Logged in as </span><strong id="current-username" class="username-label">{{ current_user.username }}</strong></div>
+      <div><span class="muted identity-label">Signed in as </span><strong id="current-username" class="username-label">{{ current_user.username }}</strong></div>
       <div class="safety-popover-wrap" id="my-fingerprint-box">
         <button type="button" id="my-key-pill" class="safety-pill-btn" aria-expanded="false" aria-controls="my-key-popover">{{ icon('lock') }} <span id="my-key-pill-label">Identity key &middot; Loading&hellip;</span></button>
         <div id="my-key-popover" class="safety-popover is-hidden" hidden role="region" aria-label="Your public safety number">
@@ -45,7 +41,7 @@
       <label for="recipient-input">To</label>
       <input type="text" id="recipient-input" class="recipient-input" list="phonebook-options" placeholder="Choose an approved phonebook contact" autocomplete="off" spellcheck="false" required>
       <div id="contact-security-bar" class="contact-security-bar safety-popover-wrap is-hidden">
-        <button type="button" id="contact-key-pill" class="safety-pill-btn safety-pill-btn--contact" aria-expanded="false" aria-controls="contact-key-popover">{{ icon('shield') }} <span>End-to-end encrypted &middot; Verify key</span></button>
+        <button type="button" id="contact-key-pill" class="safety-pill-btn safety-pill-btn--contact" aria-expanded="false" aria-controls="contact-key-popover">{{ icon('shield') }} <span>Verify safety number</span></button>
         <div id="contact-key-popover" class="safety-popover safety-popover--end is-hidden" hidden role="region" aria-label="Contact public safety number">
           <div class="safety-popover-header">
             <strong>Contact safety number</strong>
@@ -104,7 +100,7 @@
 
       {# Preview stage #}
       <aside class="cover-preview-panel audio-preview-panel" aria-label="Audio carrier preview">
-        <div class="section-heading"><span class="eyebrow">AUDIO CARRIER PREVIEW</span>{{ icon('audio') }}</div>
+        <div class="section-heading"><strong>Carrier preview</strong>{{ icon('audio') }}</div>
         <div class="audio-preview-stage">
           <div id="audio-preview-empty">
             {{ icon('audio') }}

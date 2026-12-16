@@ -5,6 +5,7 @@ export function createPhonebook({ socket, onChange, onSelectContact = null }) {
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const splitMode = Boolean(element("phonebook-requests-list"));
   const badges = new Map();
+  const previews = new Map();
   let activePeer = "";
   let refreshNumber = 0;
   let changing = false;
@@ -86,16 +87,20 @@ export function createPhonebook({ socket, onChange, onSelectContact = null }) {
       selectBtn.type = "button";
       selectBtn.className = "contact-select-btn";
 
+      const avatar = node("span", contact.username.slice(0, 1).toUpperCase(), "avatar");
+      avatar.setAttribute("aria-hidden", "true");
       const meta = node("div", "", "phonebook-identity");
-      meta.append(node("strong", contact.username), node("span", "Approved contact", "contact-row-sub"));
+      meta.append(node("strong", contact.username),
+        node("span", previews.get(contact.username)?.text || "No messages yet", "contact-row-sub"));
+      const time = node("span", previews.get(contact.username)?.time || "", "contact-row-time");
 
       const badgeGroup = node("span", "", "contact-badges");
       const unreadEl = node("span", "0", "conversation-badge contact-unread-badge is-hidden");
       const alertEl = node("span", "!", "contact-alert-badge is-hidden");
       alertEl.title = "Rejected message";
-      badgeGroup.append(unreadEl, alertEl);
+      badgeGroup.append(time, unreadEl, alertEl);
 
-      selectBtn.append(meta, badgeGroup);
+      selectBtn.append(avatar, meta, badgeGroup);
       selectBtn.addEventListener("click", () => {
         if (typeof onSelectContact === "function") {
           onSelectContact(contact.username);
@@ -249,5 +254,16 @@ export function createPhonebook({ socket, onChange, onSelectContact = null }) {
     }
   }
 
-  return { isAccepted: (username) => accepted.has(username), refresh, setActive, setBadge };
+  /** Last-message line for a contact row. Plain text only; never hidden secrets. */
+  function setPreview(username, text = "", time = "") {
+    previews.set(username, { text, time });
+    if (!splitMode) return;
+    for (const row of element("phonebook-list").querySelectorAll(".contact-row")) {
+      if (row.dataset.username !== username) continue;
+      row.querySelector(".contact-row-sub").textContent = text || "No messages yet";
+      row.querySelector(".contact-row-time").textContent = time;
+    }
+  }
+
+  return { isAccepted: (username) => accepted.has(username), refresh, setActive, setBadge, setPreview };
 }

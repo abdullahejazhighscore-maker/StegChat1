@@ -2,9 +2,8 @@
 {% block title %}Log in — Secure Chat{% endblock %}
 
 {% block auth_content %}
-  <span class="eyebrow">WELCOME TO STEGCHAT</span>
-  <h2 class="auth-heading">Welcome back<span class="brand-dot">.</span></h2>
-  <p class="auth-intro">Log in and pick up the conversation.</p>
+  <h2 class="auth-heading">Log in</h2>
+  <p class="auth-intro">Welcome back.</p>
 
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% for category, message in messages %}

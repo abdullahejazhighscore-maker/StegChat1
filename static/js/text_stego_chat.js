@@ -9,7 +9,7 @@ export function createTextStegoComposer(onChange) {
   if (!fields) return null;
   const form = document.getElementById("chat-form");
   form.insertBefore(fields.content.cloneNode(true), document.getElementById("send-btn"));
-  document.querySelector(".workspace-heading h1").textContent = "Text steganography.";
+  document.querySelector(".workspace-heading h1").textContent = "Text steganography";
   document.querySelector(".workspace-heading p").textContent = "Send a cover with an encrypted hidden message.";
   const original = document.getElementById("message-input");
   const cover = document.createElement("textarea");

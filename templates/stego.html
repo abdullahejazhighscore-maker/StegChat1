@@ -2,28 +2,30 @@
 {% block title %}Stego — StegChat{% endblock %}
 {% block workspace_content %}
 <header class="workspace-heading">
-  <div><span class="eyebrow">A DIFFERENT WAY TO CONNECT</span><h1>Hidden in plain sight<span class="brand-dot">.</span></h1><p class="muted">Choose how you'd like to carry your message.</p></div>
-  <span class="privacy-pill">{{ icon('shield') }} Encrypted messaging</span>
+  <h1>Hide a message</h1>
+  <p class="muted">Choose what carries it. The message is encrypted first, then tucked inside.</p>
 </header>
 <section class="transport-section" aria-labelledby="transport-heading">
-  <div class="section-heading"><div><h2 id="transport-heading">Choose your transport</h2><p class="muted">Choose Image, Audio, or Text &mdash; all three encrypted transports are ready to use.</p></div><span class="step-label">01 / SELECT</span></div>
+  <h2 id="transport-heading" class="visually-hidden">Choose a carrier</h2>
   <div class="transport-grid">
     <a class="transport-card transport-card--available" href="{{ url_for('stego_image') }}">
-      <div class="transport-card-top"><span class="transport-icon">{{ icon('image') }}</span><span class="availability-badge">Ready to use</span></div>
-      <h3>Image</h3><p>More than meets the eye. Hide your encrypted message inside a PNG.</p><span class="transport-card-action">Send with an image {{ icon('arrow') }}</span>
+      <span class="transport-icon">{{ icon('image') }}</span>
+      <div><h3>Image</h3><p>Inside the pixels of a PNG photo.</p></div><span class="visually-hidden">Send with an image</span>{{ icon('arrow') }}
     </a>
     <a class="transport-card transport-card--available" href="{{ url_for('stego_audio') }}">
-      <div class="transport-card-top"><span class="transport-icon">{{ icon('audio') }}</span><span class="availability-badge">Ready to use</span></div>
-      <h3>Audio</h3><p>A message between the sounds. Hide your encrypted message inside a 16-bit PCM WAV.</p><span class="transport-card-action">Send with audio {{ icon('arrow') }}</span>
+      <span class="transport-icon">{{ icon('audio') }}</span>
+      <div><h3>Audio</h3><p>Inside a 16-bit WAV file or a voice recording.</p></div><span class="visually-hidden">Send with audio</span>{{ icon('arrow') }}
     </a>
     <a class="transport-card transport-card--available" href="{{ url_for('stego_text') }}">
-      <div class="transport-card-top"><span class="transport-icon">{{ icon('text') }}</span><span class="availability-badge">Ready to use</span></div>
-      <h3>Text</h3><p>A little meaning between the lines. A text carrier for your words.</p><span class="transport-card-action">Send with text {{ icon('arrow') }}</span>
+      <span class="transport-icon">{{ icon('text') }}</span>
+      <div><h3>Text</h3><p>Inside an ordinary-looking sentence.</p></div><span class="visually-hidden">Send with text</span>{{ icon('arrow') }}
     </a>
   </div>
-  <p class="transport-note">{{ icon('lock') }}<span>Image messages use the same end-to-end encryption as your chat.</span></p>
 </section>
-{% include "_recommender.html" %}
+<details class="recommender-disclosure">
+  <summary>Not sure which one fits your message?</summary>
+  {% include "_recommender.html" %}
+</details>
 <a class="back-link" href="{{ url_for('auth.chat_placeholder') }}">{{ icon('back') }} Back to chat</a>
 {% endblock %}
 

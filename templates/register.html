@@ -2,9 +2,8 @@
 {% block title %}Register — Secure Chat{% endblock %}
 
 {% block auth_content %}
-  <span class="eyebrow">YOUR CONVERSATIONS START HERE</span>
-  <h2 class="auth-heading">Make it yours<span class="brand-dot">.</span></h2>
-  <p class="auth-intro">Create an account. Keep your conversations close.</p>
+  <h2 class="auth-heading">Create account</h2>
+  <p class="auth-intro">Pick a username and a long password.</p>
 
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% for category, message in messages %}

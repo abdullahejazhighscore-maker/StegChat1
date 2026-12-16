@@ -1,8 +1,8 @@
 {% if split_chat %}
 <div class="contacts-pane-header">
-  <h2 class="contacts-pane-title">Contacts</h2>
+  <h1 class="contacts-pane-title">Chats</h1>
   <button type="button" id="phonebook-drawer-toggle" class="btn btn--ghost btn--small phonebook-drawer-toggle" aria-expanded="false" aria-controls="phonebook-drawer">
-    <span>Add / Requests</span>
+    <span>New contact</span>
     <span id="phonebook-pending-badge" class="conversation-badge is-hidden">0</span>
   </button>
 </div>
@@ -20,8 +20,8 @@
 <ul id="phonebook-list" class="phonebook-list contacts-scroll-list" aria-label="Approved contacts"><li class="phonebook-empty">Loading your contacts&hellip;</li></ul>
 <datalist id="phonebook-options"></datalist>
 {% else %}
-<details class="phonebook" id="phonebook" open>
-  <summary>Phonebook <span>Connect with people you know</span></summary>
+<details class="phonebook" id="phonebook">
+  <summary>Contacts and requests</summary>
   <p class="field-hint">Send a request by username. You can send and receive messages only after they accept.</p>
   <form id="phonebook-form" method="post" class="phonebook-form">
     <label class="visually-hidden" for="phonebook-username">Username to add</label>

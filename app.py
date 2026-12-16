@@ -8,6 +8,7 @@ touching this wiring.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 from flask import Flask, jsonify, redirect, render_template, request, url_for
@@ -76,6 +77,19 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     login_manager.init_app(app)
     csrf.init_app(app)
     limiter.init_app(app)
+
+    static_root = Path(app.static_folder or "static")
+    started_at = str(int(time.time()))
+
+    @app.url_defaults
+    def add_static_version(endpoint, values):
+        """Append a file-change version so browsers reload updated CSS and scripts."""
+        if endpoint != "static" or "v" in values:
+            return
+        try:
+            values["v"] = str(int((static_root / str(values.get("filename", ""))).stat().st_mtime))
+        except (OSError, ValueError):
+            values["v"] = started_at
 
     @app.errorhandler(HTTPException)
     def handle_http_error(error: HTTPException):

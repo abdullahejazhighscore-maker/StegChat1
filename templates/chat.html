@@ -4,14 +4,14 @@
 {% block workspace_content %}
 {% set split_chat = (not stego_mode) and (request.endpoint != 'stego_text') %}
 {% if stego_mode %}<a class="back-link" href="{{ url_for('stego') }}">{{ icon('back') }} Choose another transport</a>{% endif %}
-<header class="workspace-heading">
-  <div><span class="eyebrow">{{ 'IMAGE STEGANOGRAPHY' if stego_mode else 'YOUR PRIVATE SPACE' }}</span><h1>{{ 'A message beneath the pixels' if stego_mode else 'Your conversations' }}<span class="brand-dot">.</span></h1><p class="muted">{{ 'Choose a PNG, write your message, and send it securely.' if stego_mode else 'Good conversations deserve a little privacy.' }}</p></div>
-  <span class="privacy-pill">{{ icon('shield') }} End-to-end encrypted</span>
-</header>
+{% if not split_chat %}<header class="workspace-heading">
+  <h1>{{ 'Hide in an image' if stego_mode else 'Text steganography' }}</h1>
+  <p class="muted">{{ 'Choose a PNG, write your message, and send it.' if stego_mode else 'Send a cover with an encrypted hidden message.' }}</p>
+</header>{% endif %}
 <section class="panel chat-panel{% if stego_mode %} image-composer{% endif %}{% if split_chat %} split-chat-panel{% endif %}" data-split-chat="{{ 'true' if split_chat else 'false' }}" data-max-text-bytes="{{ config.MAX_TEXT_BYTES }}" data-max-stego-bytes="{{ config.MAX_STEGO_BYTES }}" data-max-audio-bytes="{{ config.MAX_AUDIO_STEGO_BYTES }}" data-max-attach-image-bytes="{{ config.MAX_ATTACH_IMAGE_BYTES }}" data-max-attach-audio-bytes="{{ config.MAX_ATTACH_AUDIO_BYTES }}" data-scan-max-image-dim="{{ config.SCAN_MAX_IMAGE_DIM }}" data-scan-max-image-pixels="{{ config.SCAN_MAX_IMAGE_PIXELS }}" data-require-cover="{{ 'true' if stego_mode else 'false' }}">
   <div class="chat-header">
     <div class="user-meta">
-      <div><span class="muted">Logged in as </span><strong id="current-username" class="username-label">{{ current_user.username }}</strong></div>
+      <div><span class="muted identity-label">Signed in as </span><strong id="current-username" class="username-label">{{ current_user.username }}</strong></div>
       <div class="safety-popover-wrap" id="my-fingerprint-box">
         <button type="button" id="my-key-pill" class="safety-pill-btn" aria-expanded="false" aria-controls="my-key-popover">{{ icon('lock') }} <span id="my-key-pill-label">Identity key &middot; Loading&hellip;</span></button>
         <div id="my-key-popover" class="safety-popover is-hidden" hidden role="region" aria-label="Your public safety number">
@@ -24,7 +24,7 @@
         </div>
       </div>
     </div>
-    {% if stego_mode %}<span class="availability-badge">{{ icon('image') }} PNG transport</span>{% elif not split_chat %}<a class="btn btn--ghost stego-send-link" href="{{ url_for('stego') }}">{{ icon('layers') }} Send with stego {{ icon('arrow') }}</a>{% endif %}
+    {% if stego_mode %}{% elif not split_chat %}<a class="btn btn--ghost stego-send-link" href="{{ url_for('stego') }}">{{ icon('layers') }} Send with stego {{ icon('arrow') }}</a>{% endif %}
   </div>
   <div id="security-alert" class="security-alert is-hidden" role="alert">
     <div class="alert-content"><strong id="alert-title">Security Alert</strong><p id="alert-message"></p><div id="alert-actions" class="alert-actions"></div></div>
@@ -37,11 +37,12 @@
     <div class="conversation-pane">
       <input type="hidden" id="recipient-input" class="recipient-input" value="">
       <div class="conversation-pane-header">
-        <button type="button" id="mobile-back-contacts" class="btn btn--ghost btn--small mobile-back-btn">{{ icon('back') }} Contacts</button>
+        <button type="button" id="mobile-back-contacts" class="icon-button mobile-back-btn" aria-label="Back to chats">{{ icon('back') }}</button>
+        <span id="active-peer-avatar" class="avatar" aria-hidden="true"></span>
         <div class="conversation-peer-meta">
           <strong id="active-peer-name" class="active-peer-name">Select a contact</strong>
           <div id="contact-security-bar" class="contact-security-bar safety-popover-wrap is-hidden">
-            <button type="button" id="contact-key-pill" class="safety-pill-btn safety-pill-btn--contact" aria-expanded="false" aria-controls="contact-key-popover">{{ icon('shield') }} <span>End-to-end encrypted &middot; Verify key</span></button>
+            <button type="button" id="contact-key-pill" class="safety-pill-btn safety-pill-btn--contact" aria-expanded="false" aria-controls="contact-key-popover">{{ icon('shield') }} <span>Verify safety number</span></button>
             <div id="contact-key-popover" class="safety-popover safety-popover--end is-hidden" hidden role="region" aria-label="Contact public safety number">
               <div class="safety-popover-header">
                 <strong>Contact safety number</strong>
@@ -53,12 +54,12 @@
           </div>
         </div>
         <div class="conversation-pane-actions">
-          <a class="btn btn--ghost btn--small stego-send-link" href="{{ url_for('stego') }}">{{ icon('layers') }} Send with stego</a>
+          <a class="btn btn--ghost btn--small stego-send-link" href="{{ url_for('stego') }}" title="Hide a message in an image, audio or text">{{ icon('layers') }} <span>Hide in a file</span></a>
           <button type="button" id="clear-chat-btn" class="btn btn--ghost btn--small" disabled>Clear chat</button>
         </div>
       </div>
       <div id="messages-list" class="messages-list split-messages-list" aria-live="polite" aria-label="Messages">
-        <div id="messages-empty" class="messages-empty">{{ icon('chat') }}<h2 id="messages-empty-title">Select a contact to start chatting.</h2><p id="messages-empty-subtitle">Choose an approved contact on the left, or open Add / Requests to connect.</p></div>
+        <div id="messages-empty" class="messages-empty"><h2 id="messages-empty-title">Select a chat</h2><p id="messages-empty-subtitle">Pick a contact on the left, or use New contact to add someone.</p></div>
       </div>
       <div class="field cover-field is-hidden">
         <label for="cover-image">Cover image <span class="field-optional">OPAQUE PNG</span></label>
@@ -81,8 +82,8 @@
         </div>
         <form id="chat-form" class="chat-form" novalidate>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="file" id="attach-image-input" class="is-hidden" accept="image/png,image/jpeg"><button type="button" id="attach-image-btn" class="btn btn--ghost attach-btn" title="Attach PNG or JPEG image" aria-label="Attach image">{{ icon('paperclip') }}</button><input type="file" id="attach-audio-input" class="is-hidden" accept="audio/*"><button type="button" id="attach-audio-btn" class="btn btn--ghost attach-btn" title="Attach audio clip" aria-label="Attach audio">{{ icon('audio') }}</button><label class="visually-hidden" for="message-input">Your message</label><input type="text" id="message-input" class="message-input" placeholder="Write a message…" maxlength="2000" autocomplete="off" required>
-          <button type="submit" id="send-btn" class="btn btn--primary" disabled>{{ icon('arrow') }} Send</button>
+          <input type="file" id="attach-image-input" class="is-hidden" accept="image/png,image/jpeg"><button type="button" id="attach-image-btn" class="btn btn--ghost attach-btn" title="Attach PNG or JPEG image" aria-label="Attach image">{{ icon('paperclip') }}</button><input type="file" id="attach-audio-input" class="is-hidden" accept="audio/*"><button type="button" id="attach-audio-btn" class="btn btn--ghost attach-btn" title="Attach audio clip" aria-label="Attach audio">{{ icon('audio') }}</button><label class="visually-hidden" for="message-input">Your message</label><input type="text" id="message-input" class="message-input" placeholder="Message" maxlength="2000" autocomplete="off" required>
+          <button type="submit" id="send-btn" class="btn btn--primary send-icon" disabled aria-label="Send">{{ icon('send') }}</button>
         </form>
         <div id="chat-status" class="chat-status" role="status" aria-live="polite"></div>
       </div>
@@ -94,7 +95,7 @@
     <label for="recipient-input">To</label>
     <input type="text" id="recipient-input" class="recipient-input" list="phonebook-options" placeholder="Choose an approved phonebook contact" autocomplete="off" spellcheck="false" required>
     <div id="contact-security-bar" class="contact-security-bar safety-popover-wrap is-hidden">
-      <button type="button" id="contact-key-pill" class="safety-pill-btn safety-pill-btn--contact" aria-expanded="false" aria-controls="contact-key-popover">{{ icon('shield') }} <span>End-to-end encrypted &middot; Verify key</span></button>
+      <button type="button" id="contact-key-pill" class="safety-pill-btn safety-pill-btn--contact" aria-expanded="false" aria-controls="contact-key-popover">{{ icon('shield') }} <span>Verify safety number</span></button>
       <div id="contact-key-popover" class="safety-popover safety-popover--end is-hidden" hidden role="region" aria-label="Contact public safety number">
         <div class="safety-popover-header">
           <strong>Contact safety number</strong>
@@ -134,11 +135,11 @@
   {% endif %}
   <form id="chat-form" class="chat-form{% if stego_mode %} image-message-form{% endif %}" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {% if stego_mode %}<label for="message-input">Your message</label><textarea id="message-input" class="message-input" rows="5" placeholder="What would you like to keep between you?" maxlength="2000" autocomplete="off" required></textarea><span class="field-hint">Up to 2,000 characters. Encrypted before being hidden in the image.</span>{% else %}<input type="file" id="attach-image-input" class="is-hidden" accept="image/png,image/jpeg"><button type="button" id="attach-image-btn" class="btn btn--ghost attach-btn" title="Attach PNG or JPEG image" aria-label="Attach image">{{ icon('paperclip') }}</button><input type="file" id="attach-audio-input" class="is-hidden" accept="audio/*"><button type="button" id="attach-audio-btn" class="btn btn--ghost attach-btn" title="Attach audio clip" aria-label="Attach audio">{{ icon('audio') }}</button><label class="visually-hidden" for="message-input">Your message</label><input type="text" id="message-input" class="message-input" placeholder="Write a message…" maxlength="2000" autocomplete="off" required>{% endif %}
+    {% if stego_mode %}<label for="message-input">Your message</label><textarea id="message-input" class="message-input" rows="5" placeholder="What would you like to keep between you?" maxlength="2000" autocomplete="off" required></textarea><span class="field-hint">Up to 2,000 characters. Encrypted before being hidden in the image.</span>{% else %}<input type="file" id="attach-image-input" class="is-hidden" accept="image/png,image/jpeg"><button type="button" id="attach-image-btn" class="btn btn--ghost attach-btn" title="Attach PNG or JPEG image" aria-label="Attach image">{{ icon('paperclip') }}</button><input type="file" id="attach-audio-input" class="is-hidden" accept="audio/*"><button type="button" id="attach-audio-btn" class="btn btn--ghost attach-btn" title="Attach audio clip" aria-label="Attach audio">{{ icon('audio') }}</button><label class="visually-hidden" for="message-input">Your message</label><input type="text" id="message-input" class="message-input" placeholder="Message" maxlength="2000" autocomplete="off" required>{% endif %}
     <button type="submit" id="send-btn" class="btn btn--primary" disabled>{{ icon('lock' if stego_mode else 'arrow') }} {{ 'Encrypt & send image' if stego_mode else 'Send' }}</button>
   </form>
   <div id="chat-status" class="chat-status" role="status" aria-live="polite"></div>
-  {% if stego_mode %}</div><aside class="cover-preview-panel" aria-label="Cover image preview"><div class="section-heading"><span class="eyebrow">YOUR COVER</span>{{ icon('image') }}</div><div class="cover-preview-stage"><div id="cover-preview-empty">{{ icon('image') }}<p>Your image, a little more to it.</p><span class="muted">A preview will appear here.</span></div><img id="selected-cover-preview" class="is-hidden" alt="Selected PNG cover preview"></div><p class="field-hint">Your image and message are processed in your browser. Only the encrypted carrier is sent.</p></aside></div>
+  {% if stego_mode %}</div><aside class="cover-preview-panel" aria-label="Cover image preview"><div class="section-heading"><strong>Cover preview</strong>{{ icon('image') }}</div><div class="cover-preview-stage"><div id="cover-preview-empty">{{ icon('image') }}<p class="muted">No image chosen yet.</p></div><img id="selected-cover-preview" class="is-hidden" alt="Selected PNG cover preview"></div><p class="field-hint">Your image and message are processed in your browser. Only the encrypted carrier is sent.</p></aside></div>
   <div class="delivery-heading"><h2>Conversation</h2><span class="muted">Messages received here are verified before display.</span></div>
   <div id="messages-list" class="messages-list image-messages-list" aria-live="polite" aria-label="Messages"><div class="messages-empty">{{ icon('chat') }}<p>Your sent and received messages appear here.</p></div></div>
   {% endif %}

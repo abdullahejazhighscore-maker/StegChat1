@@ -281,6 +281,7 @@ function sweepExpiredMessages() {
           if (idx !== -1) list.splice(idx, 1);
         }
         if (record.peerKey === activePeer) activeChanged = true;
+        syncPreview(record.peerKey);
       }
     } else if (record.timerEl) {
       record.timerEl.textContent = formatCountdown(record.expiresAt, record.isStego);
@@ -305,11 +306,11 @@ function createEmptyStateNode() {
   const empty = document.createElement("div");
   empty.className = "messages-empty";
   const title = document.createElement("h2");
-  title.textContent = activePeer ? `No messages with ${activePeer} yet.` : "Select a contact to start chatting.";
+  title.textContent = activePeer ? `No messages with ${activePeer} yet` : "Select a chat";
   const detail = document.createElement("p");
   detail.textContent = activePeer
     ? "Send a message or attachment below. Everything is end-to-end encrypted."
-    : "Choose an approved contact on the left, or open Add / Requests to connect.";
+    : "Pick a contact on the left, or use New contact to add someone.";
   empty.append(title, detail);
   return empty;
 }
@@ -320,6 +321,15 @@ function syncPeerBadge(peer) {
     unread: unreadCounts.get(peer) || 0,
     rejected: rejectedByPeer.get(peer)?.size || 0,
   });
+}
+
+const clockTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** Refresh the last-message line in the chat list. Stego contents are never previewed. */
+function syncPreview(peer) {
+  if (!isSplitChat || !peer || peer === "_general") return;
+  const last = (threads.get(peer) || []).at(-1);
+  phonebook.setPreview(peer, last?.preview || "", last ? clockTime(last.ts) : "");
 }
 
 function renderActiveThread() {
@@ -352,6 +362,8 @@ function selectPeer(peer) {
 
   const peerTitle = element("active-peer-name");
   if (peerTitle) peerTitle.textContent = normalized || "Select a contact";
+  const peerAvatar = element("active-peer-avatar");
+  if (peerAvatar) peerAvatar.textContent = normalized.slice(0, 1).toUpperCase();
   if (splitChatShell) splitChatShell.dataset.mobileView = normalized ? "chat" : "contacts";
 
   clearTimeout(recipientTimer);
@@ -379,6 +391,7 @@ if (isSplitChat && clearChatBtn) {
       if (liveIdx !== -1) liveMessages.splice(liveIdx, 1);
     }
     threads.delete(activePeer);
+    syncPreview(activePeer);
     void clearCachedThread(currentUsername, activePeer).catch(() => {});
     renderActiveThread();
     setStatus(`Cleared local chat view with ${activePeer}.`);
@@ -744,6 +757,14 @@ function appendMessage(
   item.appendChild(header);
 
   const safeTs = Number.isSafeInteger(ts) && ts > 0 ? ts : Date.now();
+  const timeEl = document.createElement("time");
+  timeEl.className = "message-time";
+  timeEl.textContent = clockTime(safeTs);
+  header.appendChild(timeEl);
+  const preview = (isSelf ? "You: " : "") + ({
+    stego: "Image with hidden message", audio_stego: "Audio with hidden message",
+    attach_image: "Photo", attach_audio: "Audio",
+  }[kind] || formatBidiText(text || ""));
   const revokers = [];
   const peerKey = (peer || "").trim().toLowerCase();
   let messageRecord = null;
@@ -866,6 +887,7 @@ function appendMessage(
               const idx = list.indexOf(messageRecord);
               if (idx !== -1) list.splice(idx, 1);
             }
+            syncPreview(peerKey);
             if (peerKey === activePeer) renderActiveThread();
           }
         },
@@ -878,6 +900,8 @@ function appendMessage(
     element: item,
     revokers,
     peerKey,
+    preview,
+    ts: safeTs,
     recordKey,
     kind,
     isStego,
@@ -891,6 +915,7 @@ function appendMessage(
   if (isSplitChat) {
     if (!threads.has(peerKey)) threads.set(peerKey, []);
     threads.get(peerKey).push(messageRecord);
+    syncPreview(peerKey);
     if (peerKey === activePeer) {
       renderActiveThread();
     } else if (!isSelf && countUnread) {
